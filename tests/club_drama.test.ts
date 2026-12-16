@@ -3,10 +3,12 @@ import { describe, it } from "node:test";
 import express from "express";
 import {
   evaluateClubDramaAfterMatch,
+  evaluateCoachExitOrBrink,
   getClubDramaSnapshot,
   getPlayerDramaFlags,
   handleCoachResignationResponse,
   promoteAssistantToInterimCoach,
+  recordKeyPlayerSaleDramaImpact,
   recordPlayerTalkDramaImpact,
   recordTransferRejectionDramaImpact,
   registerClubDramaRoutes,
@@ -305,5 +307,61 @@ describe("Club Drama: voluntary coach resignation, conflicts & scandals", () => 
     } finally {
       server.close();
     }
+  });
+
+  it("sparks coach-director conflict even during winning streak on key sell-off or benching GM favorite", () => {
+    const { db, ctx } = makeDramaHarness();
+    db.clubFavoritePlayers.t1 = [{ playerId: "p3", playerName: "Игорь Дмитриев", benchStreak: 3 }];
+
+    // Even a 3:0 win can ignite coach_director if GM's favorite stays benched 3+ matches AND GM sells a key starter
+    const { f, m } = makeFixtureAndMatch("fx_win_clash", 3, 0, { starters: ["p1", "p2"], bench: ["p3"] });
+    evaluateClubDramaAfterMatch(ctx, f, m);
+    recordKeyPlayerSaleDramaImpact(ctx, "t1", { id: "p1", name: "Александр Соболев", starter: true, ovr: 79 });
+
+    const snap = getClubDramaSnapshot(ctx, "t1");
+    const cdConflict = snap.activeConflicts.find((c: any) => c.axis === "coach_director");
+    assert.ok(cdConflict, "coach_director conflict should ignite even when team is winning");
+    assert.ok((snap.coachPressure?.breakdown?.sellOffPts || 0) >= 12);
+  });
+
+  it("allows voluntary coach resignation even with great GM relations and zero losing streak (dressing-room mutiny / sell-off / burnout)", () => {
+    const { db, ctx } = makeDramaHarness({ temperament: "Эмоциональный и гордый" });
+    // Great trust with director (82/100) + winning recent form
+    db.coachDirectorRelations = {
+      t1: {
+        teamId: "t1",
+        coachKey: "st_head_1",
+        coachId: "st_head_1",
+        coachName: "Деян Станкович",
+        directorKey: "club_t1",
+        directorName: "Алексей Гендир",
+        trust: 82,
+        tension: 6,
+        reasons: ["Полное взаимопонимание с руководством"],
+        lastTalkAt: null,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+    const { f, m } = makeFixtureAndMatch("fx_w1", 2, 0, { starters: ["p1", "p2"], bench: ["p3"] });
+    evaluateClubDramaAfterMatch(ctx, f, m);
+
+    // Trigger full dressing-room mutiny (3 active player_coach conflicts + 2 scandals) with good GM relations
+    db.clubConflicts.push(
+      { id: "c_m1", teamId: "t1", axis: "player_coach", severity: "critical", tension: 86, title: "p1 ↔ coach", summary: "s1", reasonTags: [], status: "active", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+      { id: "c_m2", teamId: "t1", axis: "player_coach", severity: "critical", tension: 82, title: "p2 ↔ coach", summary: "s2", reasonTags: [], status: "active", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+      { id: "c_m3", teamId: "t1", axis: "player_coach", severity: "open", tension: 68, title: "p3 ↔ coach", summary: "s3", reasonTags: [], status: "active", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
+    );
+    db.clubScandals.push(
+      { id: "s_m1", teamId: "t1", category: "captain_mutiny", severity: "explosive", title: "Бунт в раздевалке", summary: "b1", tags: [], involvedPlayerIds: ["p1"], involvedPlayerNames: ["p1"], coachName: "Деян Станкович", directorName: "Алексей Гендир", status: "active", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+      { id: "s_m2", teamId: "t1", category: "locker_explosion", severity: "major", title: "Раскол лидеров", summary: "b2", tags: [], involvedPlayerIds: ["p2"], involvedPlayerNames: ["p2"], coachName: "Деян Станкович", directorName: "Алексей Гендир", status: "active", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
+    );
+
+    evaluateCoachExitOrBrink(ctx, "t1", { prevStatus: "calm" });
+
+    assert.equal(db.teams[0].coachVacant, true, "Coach can resign after losing dressing room even with 0 losses");
+    assert.equal(db.coachResignations.length, 1);
+    assert.equal(db.coachResignations[0].reasonCategory, "dressing_room");
+    assert.equal(db.coachResignations[0].goodDirectorRelation, true);
+    assert.ok((db.coachResignations[0].directorTrustAtExit || 0) >= 65);
   });
 });

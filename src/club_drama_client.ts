@@ -88,8 +88,8 @@ export function renderTopCoachDramaWidgets(c: any, e: (s: any) => string): strin
         ${pr.status === 'brink' ? `
           <div class="drama-brink-inline">
             <div>
-              <b>Тренеру ${e(pr.coachName)} стыдно за серию неудач — он на грани добровольной отставки.</b>
-              <div class="small muted">${e((pr.factors || [])[0] || 'Откройте вкладку «Атмосфера», чтобы поддержать тренера или поставить ультиматум.')}</div>
+              <b>Тренер ${e(pr.coachName)} на грани добровольной отставки${pr.goodDirectorRelation ? ' (отношения с гендиром отличные)' : ''}.</b>
+              <div class="small muted">${e((pr.factors || [])[0] || 'Откройте вкладку «Атмосфера», чтобы поддержать тренера или обсудить будущее.')}</div>
             </div>
             <button type="button" class="btn sm red" id="btn_jump_drama_inline" style="white-space:nowrap">Переговоры с тренером</button>
           </div>` : ''}
@@ -177,6 +177,8 @@ export function renderClubDramaTab(
         bd.expectationPts ? { k: 'Ожидания таблицы', v: `${bd.expectationPts > 0 ? '+' : ''}${bd.expectationPts}`, bad: bd.expectationPts > 0 } : null,
         bd.dressingRoomPts ? { k: 'Раздевалка и скандалы', v: `+${bd.dressingRoomPts}`, bad: true } : null,
         bd.directorTensionPts ? { k: 'Напряжение с гендиром', v: `+${bd.directorTensionPts}`, bad: true } : null,
+        bd.sellOffPts ? { k: 'Уход ключевых игроков', v: `+${bd.sellOffPts}`, bad: true } : null,
+        bd.burnoutPts ? { k: 'Усталость и выгорание', v: `+${bd.burnoutPts}`, bad: true } : null,
         bd.pleaReliefPts ? { k: 'Поддержка руководства', v: `-${bd.pleaReliefPts}`, bad: false } : null,
         { k: 'Множитель характера', v: `×${Number(bd.temperamentMult || 1).toFixed(2)}`, bad: Number(bd.temperamentMult || 1) > 1.02 },
       ].filter(Boolean)
@@ -187,7 +189,7 @@ export function renderClubDramaTab(
       <div class="row sp" style="gap:12px;flex-wrap:wrap;align-items:center">
         <div>
           <h3 style="margin:0">🔥 Атмосфера клуба, конфликты и устойчивость тренера</h3>
-          <div class="small muted" style="margin-top:3px">Здесь отслеживается грань добровольной отставки главного тренера, трения между игроками, тренером и гендиректором, а также скандалы в раздевалке.</div>
+          <div class="small muted" style="margin-top:3px">Грань добровольной отставки зависит не только от поражений, но и от бунта в раздевалке, распродажи лидеров, выгорания или разлада с гендиректором — уйти тренер может и при отличных отношениях с руководством.</div>
         </div>
         <div class="drama-kpis-inline">
           <div class="drama-kpi-pill">
@@ -224,19 +226,20 @@ export function renderClubDramaTab(
           <div class="drama-meter-track">
             <div class="drama-meter-fill" style="width:${Math.min(100, Math.max(2, Number(pr.shameScore || 0)))}%;background:${pMeta?.bar || '#16a34a'}"></div>
             <div class="drama-meter-tick" style="left:70%" title="Порог 70: тренер на грани отставки"></div>
-            <div class="drama-meter-tick critical" style="left:89%" title="Порог 89: уходит сам без уговоров"></div>
+            <div class="drama-meter-tick critical" style="left:94%" title="Порог 94: критическая точка ухода"></div>
           </div>
           <div class="row sp muted" style="font-size:11px;margin-top:4px">
             <span>0 · Спокойно</span>
             <span>45 · Давление</span>
             <span>70 · На грани</span>
-            <span>89+ · Уходит сам</span>
+            <span>94+ · Уходит сам</span>
           </div>
 
           <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:10px">
             <span class="tag sm">Поражений подряд: <b class="tnum">${pr.lossStreak}</b></span>
             <span class="tag sm">Без побед: <b class="tnum">${pr.winlessStreak}</b></span>
             ${pr.tablePos ? `<span class="tag sm">Место: <b class="tnum">${pr.tablePos}-е</b>${pr.expectationPos ? ` (ожид. ~${pr.expectationPos}-е)` : ''}</span>` : ''}
+            ${pr.goodDirectorRelation && cd ? `<span class="tag sm" style="background:#f0fdf4;color:#166534;border-color:#86efac;font-weight:700">🤝 Отличные отношения с гендиром (${cd.trust}/100)</span>` : ''}
           </div>
 
           ${breakdownItems.length ? `
@@ -398,8 +401,9 @@ export function renderClubDramaTab(
             <div class="drama-history-row">
               <div>
                 <span class="tag sm" style="background:#fee2e2;color:#991b1b;border-color:#fca5a5;font-weight:700">Добровольная отставка · €0</span>
+                ${rs.goodDirectorRelation ? `<span class="tag sm" style="background:#f0fdf4;color:#166534;border-color:#86efac;margin-left:4px">Отличные отн. с гендиром (${Number(rs.directorTrustAtExit ?? 66)}/100)</span>` : ''}
                 <b style="margin-left:6px">${e(rs.coachName)}</b>
-                <span class="muted small"> · ${e(rs.date || '')} · Индекс стыда ${Number(rs.shameScore || 0)}/100</span>
+                <span class="muted small"> · ${e(rs.date || '')} · Индекс ${Number(rs.shameScore || 0)}/100</span>
               </div>
               <div class="small muted" style="margin-top:3px">${e(rs.reason)}</div>
             </div>

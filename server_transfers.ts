@@ -1684,6 +1684,20 @@ function executeTransferIfBothApproved(t) {
       rejectCompetingPendingDealsForTransfer(t, buyerName);
       ensureTransferComment(t, p, pSwap);
       try {
+        if (seller?.id && __srvCtx.recordKeyPlayerSaleDramaImpact) {
+          __srvCtx.recordKeyPlayerSaleDramaImpact(__srvCtx.getDramaCtx(), seller.id, p, {
+            isLoan: t.type === "loan" || isMandatoryBuyout,
+            feeEuros,
+          });
+        }
+        if (buyer?.id && __srvCtx.recordTransferArrivalDramaCooling) {
+          __srvCtx.recordTransferArrivalDramaCooling(__srvCtx.getDramaCtx(), buyer.id, p);
+        }
+        if (t.type === "exchange" && pSwap && seller?.id && __srvCtx.recordTransferArrivalDramaCooling) {
+          __srvCtx.recordTransferArrivalDramaCooling(__srvCtx.getDramaCtx(), seller.id, pSwap);
+        }
+      } catch {}
+      try {
         __srvCtx.tgNotifyTransfer(t, p, pSwap);
       } catch {
       }
@@ -1857,6 +1871,11 @@ function finalizeApprovedTransferRequest(r: any) {
   } else {
     __srvCtx.db.transfers.unshift(extTr);
   }
+  try {
+    if (buyer?.id && __srvCtx.recordTransferArrivalDramaCooling) {
+      __srvCtx.recordTransferArrivalDramaCooling(__srvCtx.getDramaCtx(), buyer.id, newPlayer);
+    }
+  } catch {}
   __srvCtx.tgNotifyTransfer(extTr, newPlayer);
   return { status: "approved", scheduled: false, executed: true, budget: buyer?.budget, player: newPlayer };
 }

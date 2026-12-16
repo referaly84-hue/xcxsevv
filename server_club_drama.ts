@@ -46,6 +46,16 @@ export type CoachPressureStatus = "calm" | "shaken" | "brink" | "resigned";
 export type ConflictAxis = "player_coach" | "coach_director" | "player_director";
 export type ConflictSeverity = "simmering" | "open" | "critical";
 
+export type ResignReasonCategory =
+  | "losing_streak"
+  | "winless_slump"
+  | "dressing_room"
+  | "director_clash"
+  | "squad_selloff"
+  | "burnout"
+  | "heavy_humiliation"
+  | "ultimatum_failed";
+
 export interface CoachPressureBreakdown {
   lossStreakPts: number;
   winlessPts: number;
@@ -53,6 +63,8 @@ export interface CoachPressureBreakdown {
   expectationPts: number;
   dressingRoomPts: number;
   directorTensionPts: number;
+  sellOffPts: number;
+  burnoutPts: number;
   pleaReliefPts: number;
   temperamentMult: number;
   temperamentLabel: string;
@@ -69,12 +81,17 @@ export interface CoachPressureRecord {
   status: CoachPressureStatus;
   lossStreak: number;
   winlessStreak: number;
+  matchesManaged?: number;
   heavyLossPoints: number;
+  sellOffPoints?: number;
+  burnoutPoints?: number;
   recentResults: string[];
   tablePos: number | null;
   expectationPos: number | null;
   pleaUsedForStreak: boolean;
   pleaBonus: number;
+  goodDirectorRelation?: boolean;
+  primaryTrigger?: ResignReasonCategory | null;
   ultimatum: {
     active: boolean;
     matchesLeft: number;
@@ -164,6 +181,9 @@ export interface CoachResignationRecord {
   coachKey: string;
   coachName: string;
   type: "voluntary" | "mutual" | "ultimatum_failed";
+  reasonCategory?: ResignReasonCategory | "mutual";
+  goodDirectorRelation?: boolean;
+  directorTrustAtExit?: number;
   shameScore: number;
   lossStreak: number;
   winlessStreak: number;
@@ -325,6 +345,9 @@ export function getOrInitCoachPressure(ctx: ClubDramaContext, teamId: string): C
     cur.coachName = coach.name;
     cur.coachId = coach.id;
     cur.isInterim = Boolean(coach.isInterim);
+    cur.matchesManaged ??= 0;
+    cur.sellOffPoints ??= 0;
+    cur.burnoutPoints ??= 0;
     return cur;
   }
 
@@ -340,12 +363,17 @@ export function getOrInitCoachPressure(ctx: ClubDramaContext, teamId: string): C
     status: "calm",
     lossStreak: 0,
     winlessStreak: 0,
+    matchesManaged: 0,
     heavyLossPoints: 0,
+    sellOffPoints: 0,
+    burnoutPoints: 0,
     recentResults: [],
     tablePos: null,
     expectationPos: null,
     pleaUsedForStreak: false,
     pleaBonus: 0,
+    goodDirectorRelation: true,
+    primaryTrigger: null,
     ultimatum: null,
     factors: [],
     breakdown: {
@@ -355,6 +383,8 @@ export function getOrInitCoachPressure(ctx: ClubDramaContext, teamId: string): C
       expectationPts: 0,
       dressingRoomPts: 0,
       directorTensionPts: 0,
+      sellOffPts: 0,
+      burnoutPts: 0,
       pleaReliefPts: 0,
       temperamentMult: temp.mult,
       temperamentLabel: temp.label,
@@ -389,8 +419,10 @@ export function recomputeCoachPressure(ctx: ClubDramaContext, teamId: string): C
 
   // 2. Winless streak surcharge when draws keep masking slump
   let winlessPts = 0;
-  if (rec.lossStreak < 2 && rec.winlessStreak >= 6) winlessPts = 14;
-  else if (rec.lossStreak < 2 && rec.winlessStreak >= 4) winlessPts = 7;
+  if (rec.lossStreak < 2 && rec.winlessStreak >= 8) winlessPts = 36;
+  else if (rec.lossStreak < 2 && rec.winlessStreak >= 6) winlessPts = 22;
+  else if (rec.lossStreak < 2 && rec.winlessStreak >= 4) winlessPts = 9;
+  else if (rec.winlessStreak >= 7 && rec.lossStreak >= 2 && rec.lossStreak <= 3) winlessPts = 14;
 
   // 3. Heavy defeats embarrassment residue
   const heavyLossPts = clamp(Math.round(rec.heavyLossPoints || 0), 0, 20);
@@ -433,38 +465,83 @@ export function recomputeCoachPressure(ctx: ClubDramaContext, teamId: string): C
     }
   }
 
-  // 5. Dressing-room & player conflicts
+  // 5. Dressing-room & player conflicts (can force resignation on full mutiny even without losing streak)
   const activeConflicts = (db.clubConflicts || []).filter((c: any) => c?.teamId === teamId && c.status === "active");
   const activeScandals = (db.clubScandals || []).filter((s: any) => s?.teamId === teamId && s.status === "active");
+  const playerCoachList = activeConflicts.filter((cf: any) => cf.axis === "player_coach");
+  const criticalPlayerCoachCount = playerCoachList.filter((cf: any) => cf.severity === "critical").length;
+  const isDressingRoomMutiny =
+    (playerCoachList.length >= 3 && (criticalPlayerCoachCount >= 1 || rec.lossStreak === 0)) ||
+    (activeScandals.length >= 2 && rec.lossStreak === 0);
+
   let dressingRoomPts = 0;
-  for (const cf of activeConflicts) {
-    if (cf.axis === "player_coach") {
+  if (isDressingRoomMutiny) {
+    for (const cf of playerCoachList) {
+      dressingRoomPts += cf.severity === "critical" ? 18 : 12;
+    }
+    for (const sc of activeScandals) {
+      dressingRoomPts += sc.severity === "explosive" ? 18 : sc.severity === "major" ? 14 : 10;
+    }
+    dressingRoomPts = clamp(dressingRoomPts, 0, 66);
+  } else {
+    for (const cf of playerCoachList) {
       dressingRoomPts += cf.severity === "critical" ? 7 : 4;
     }
+    for (const sc of activeScandals) {
+      dressingRoomPts += sc.severity === "explosive" ? 8 : sc.severity === "major" ? 6 : 4;
+    }
+    dressingRoomPts = clamp(dressingRoomPts, 0, 12);
   }
-  for (const sc of activeScandals) {
-    dressingRoomPts += sc.severity === "explosive" ? 8 : sc.severity === "major" ? 6 : 4;
-  }
-  dressingRoomPts = clamp(dressingRoomPts, 0, 12);
-  if (dressingRoomPts >= 8) {
+  if (isDressingRoomMutiny) {
+    factors.push("Тренер фактически потерял контроль над раздевалкой — игроки настроены против штаба");
+  } else if (dressingRoomPts >= 8) {
     factors.push("Напряжённая атмосфера и конфликты в раздевалке подтачивают авторитет тренера");
   }
 
-  // 6. Coach <-> Director tension
+  // 6. Coach <-> Director tension (can spark regardless of results)
+  const cdConflicts = activeConflicts.filter((cf: any) => cf.axis === "coach_director");
+  const hasCriticalDirectorClash = cdConflicts.some((cf: any) => cf.severity === "critical" || Number(cf.tension || 0) >= 78);
   let directorTensionPts = 0;
   if (rel.trust < 44) {
-    directorTensionPts += Math.round((45 - rel.trust) * 0.42);
+    directorTensionPts += Math.round((45 - rel.trust) * 0.45);
   }
-  if (activeConflicts.some((cf: any) => cf.axis === "coach_director")) {
-    directorTensionPts += 6;
+  if (cdConflicts.length > 0) {
+    directorTensionPts += hasCriticalDirectorClash ? 18 : 7;
   }
-  directorTensionPts = clamp(directorTensionPts, 0, 12);
-  if (directorTensionPts >= 7) {
+  directorTensionPts = clamp(directorTensionPts, 0, rel.trust <= 24 || hasCriticalDirectorClash ? 36 : 12);
+  if (directorTensionPts >= 18) {
+    factors.push("Непримиримые разногласия с генеральным директором делают работу невозможной");
+  } else if (directorTensionPts >= 7) {
     factors.push("Трещина в доверии с генеральным директором усиливает желание уйти самому");
   }
 
+  // 7. Squad sell-off / loss of key leaders without reinforcement
+  const sellOffPts = clamp(Math.round(rec.sellOffPoints || 0), 0, 32);
+  if (sellOffPts >= 18) {
+    factors.push("Распродажа ключевых игроков состава лишила тренера опоры на поле");
+  } else if (sellOffPts >= 10) {
+    factors.push("Уход важных футболистов без равноценной замены тревожит тренерский штаб");
+  }
+
+  // 8. Emotional burnout / fatigue over long tenure or intense stress (can happen even with great GM trust)
+  const burnoutPts = clamp(Math.round(rec.burnoutPoints || 0), 0, 30);
+  if (burnoutPts >= 16) {
+    factors.push("Накопилось эмоциональное выгорание и моральная усталость — тренер задумывается о паузе");
+  }
+
+  const goodDirectorRelation = rel.trust >= 65 && cdConflicts.length === 0;
+  rec.goodDirectorRelation = goodDirectorRelation;
+
   const interimFactor = rec.isInterim ? 0.65 : 1.0;
-  const rawScore = lossStreakPts + winlessPts + heavyLossPts + expectationPts + dressingRoomPts + directorTensionPts;
+  const rawScore =
+    lossStreakPts +
+    winlessPts +
+    heavyLossPts +
+    expectationPts +
+    dressingRoomPts +
+    directorTensionPts +
+    sellOffPts +
+    burnoutPts;
   const pleaReliefPts = clamp(Math.round(rec.pleaBonus || 0), 0, 35);
   const shameScore = clamp(
     Math.round(Math.max(0, rawScore * temp.mult * interimFactor - pleaReliefPts)),
@@ -472,9 +549,27 @@ export function recomputeCoachPressure(ctx: ClubDramaContext, teamId: string): C
     100
   );
 
+  // Identify the strongest concrete driver for exit / brink messaging
+  const driverCandidates: Array<{ key: ResignReasonCategory; score: number }> = [
+    { key: "losing_streak", score: lossStreakPts },
+    { key: "winless_slump", score: winlessPts },
+    { key: "heavy_humiliation", score: heavyLossPts },
+    { key: "dressing_room", score: isDressingRoomMutiny ? Math.max(dressingRoomPts, 30) : dressingRoomPts },
+    { key: "director_clash", score: directorTensionPts },
+    { key: "squad_selloff", score: sellOffPts },
+    { key: "burnout", score: burnoutPts },
+  ];
+  driverCandidates.sort((a, b) => b.score - a.score);
+  const topDriver = driverCandidates[0] && driverCandidates[0].score > 0 ? driverCandidates[0].key : null;
+  rec.primaryTrigger = topDriver;
+
+  if (goodDirectorRelation && shameScore >= 45) {
+    factors.push(`С гендиректором сохраняются отличные отношения (${rel.trust}/100) — вопрос ухода не связан с конфликтом с руководством`);
+  }
+
   rec.rawScore = Math.round(rawScore);
   rec.shameScore = shameScore;
-  rec.factors = factors.slice(0, 5);
+  rec.factors = factors.slice(0, 6);
   rec.breakdown = {
     lossStreakPts,
     winlessPts,
@@ -482,6 +577,8 @@ export function recomputeCoachPressure(ctx: ClubDramaContext, teamId: string): C
     expectationPts,
     dressingRoomPts,
     directorTensionPts,
+    sellOffPts,
+    burnoutPts,
     pleaReliefPts,
     temperamentMult: temp.mult,
     temperamentLabel: temp.label,
@@ -669,7 +766,11 @@ function createScandalIfNeeded(
 export function executeVoluntaryCoachResignation(
   ctx: ClubDramaContext,
   teamId: string,
-  opts: { type?: "voluntary" | "mutual" | "ultimatum_failed"; reason?: string } = {}
+  opts: {
+    type?: "voluntary" | "mutual" | "ultimatum_failed";
+    reasonCategory?: ResignReasonCategory | "mutual";
+    reason?: string;
+  } = {}
 ): { ok: boolean; error?: string; resignation?: CoachResignationRecord; coach?: any } {
   const db = ctx.getDb();
   ensureDramaStores(db);
@@ -685,21 +786,55 @@ export function executeVoluntaryCoachResignation(
   }
 
   const pr = recomputeCoachPressure(ctx, teamId);
+  const cdRel = getOrInitCoachDirectorRelation(ctx, teamId);
   const lossStreak = pr?.lossStreak || 0;
   const winlessStreak = pr?.winlessStreak || 0;
   const shameScore = pr?.shameScore || 0;
   const type = opts.type || "voluntary";
-
-  const defaultReason =
-    type === "ultimatum_failed"
-      ? `Покинул клуб после невыполнения ультиматума руководства (индекс стыда ${shameScore}/100)`
+  const reasonCategory: ResignReasonCategory | "mutual" =
+    opts.reasonCategory ||
+    (type === "ultimatum_failed"
+      ? "ultimatum_failed"
       : type === "mutual"
-        ? `Подал в отставку по взаимному соглашению с руководством без компенсации (€0)`
-        : lossStreak >= 5
-          ? `Подал в отставку сам после ${lossStreak} поражений подряд — тренеру стыдно за серию неудач`
-          : `Подал в отставку по собственному желанию из-за тяжёлого кризиса в клубе`;
+        ? "mutual"
+        : (pr?.primaryTrigger || (lossStreak >= 5 ? "losing_streak" : "burnout")));
+  const goodDirNote = cdRel.trust >= 65;
 
-  const reason = ctx.cleanTxt(opts.reason || defaultReason, 220);
+  const baseReasonByCat = () => {
+    if (type === "ultimatum_failed") {
+      return `Покинул клуб после невыполнения ультиматума руководства (индекс готовности ${shameScore}/100)`;
+    }
+    if (type === "mutual") {
+      return `Подал в отставку по взаимному соглашению с руководством без компенсации (€0)`;
+    }
+    if (reasonCategory === "dressing_room") {
+      return goodDirNote
+        ? `Потерял контроль над раздевалкой и сам подал в отставку, несмотря на отличные отношения с гендиректором (${cdRel.trust}/100)`
+        : `Потерял контакт с раздевалкой: серия конфликтов и скандалов вынудила тренера уйти самому`;
+    }
+    if (reasonCategory === "squad_selloff") {
+      return `Подал в отставку из-за распродажи ключевых игроков и кадровой политики клуба`;
+    }
+    if (reasonCategory === "director_clash") {
+      return `Подал в отставку из-за непримиримых разногласий и потери доверия с генеральным директором`;
+    }
+    if (reasonCategory === "burnout") {
+      return goodDirNote
+        ? `Ушёл в отставку из-за эмоционального выгорания, поблагодарив гендиректора за доверие (${cdRel.trust}/100)`
+        : `Подал в отставку из-за накопившейся усталости и эмоционального выгорания`;
+    }
+    if (reasonCategory === "winless_slump") {
+      return `Подал в отставку после ${winlessStreak} матчей без побед`;
+    }
+    if (lossStreak >= 5) {
+      return goodDirNote
+        ? `Подал в отставку сам после ${lossStreak} поражений подряд — стыдно перед командой и болельщиками (с гендиректором сохранил хорошие отношения)`
+        : `Подал в отставку сам после ${lossStreak} поражений подряд — тренеру стыдно за серию неудач`;
+    }
+    return `Подал в отставку по собственному желанию (индекс ${shameScore}/100)`;
+  };
+
+  const reason = ctx.cleanTxt(opts.reason || baseReasonByCat(), 240);
 
   m.formerTeamId = teamId;
   m.formerClub = t.name;
@@ -708,6 +843,7 @@ export function executeVoluntaryCoachResignation(
   m.dismissedReason = reason;
   m.resignedVoluntarily = true;
   m.resignationType = type;
+  m.resignationCategory = reasonCategory;
   m.resignationShameScore = shameScore;
   m.teamId = null;
   m.teamName = "";
@@ -742,6 +878,9 @@ export function executeVoluntaryCoachResignation(
     coachKey: makeCoachKey(m),
     coachName: String(m.name || "Главный тренер"),
     type,
+    reasonCategory,
+    goodDirectorRelation: goodDirNote,
+    directorTrustAtExit: cdRel.trust,
     shameScore,
     lossStreak,
     winlessStreak,
@@ -893,12 +1032,28 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
 
     pr.recentResults.unshift(resultChar);
     if (pr.recentResults.length > 10) pr.recentResults.length = 10;
+    pr.matchesManaged = Number(pr.matchesManaged || 0) + 1;
+    const activeConflictsBefore = (db.clubConflicts as ClubConflictRecord[]).filter(
+      (c) => c.teamId === tid && c.status === "active"
+    ).length;
+    const activeScandalsBefore = (db.clubScandals as ClubScandalRecord[]).filter(
+      (s) => s.teamId === tid && s.status === "active"
+    ).length;
+    // Gradual emotional fatigue on longer tenures (8+ matches), accelerated by club stress
+    if (pr.matchesManaged >= 8) {
+      const fatigueAdd =
+        (pr.matchesManaged >= 15 ? 2.2 : pr.matchesManaged >= 12 ? 1.5 : 1.0) +
+        activeScandalsBefore * 2.5 +
+        activeConflictsBefore * 1.1;
+      pr.burnoutPoints = clamp(Number(pr.burnoutPoints || 0) + fatigueAdd, 0, 30);
+    }
 
     // 1. Update coach result streaks & heavy-loss shame residue
     if (resultChar === "W") {
       pr.lossStreak = 0;
       pr.winlessStreak = 0;
       pr.heavyLossPoints = Math.max(0, (pr.heavyLossPoints || 0) * 0.4 - 6);
+      pr.sellOffPoints = Math.max(0, Number(pr.sellOffPoints || 0) - 2);
       pr.pleaUsedForStreak = false;
       pr.pleaBonus = Math.max(0, (pr.pleaBonus || 0) - 10);
       pr.lastMatchSummary = `Победа над «${oppName}» (${gf}:${ga}) снизила давление на тренера.`;
@@ -1047,13 +1202,14 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
       }
 
       // B) Coach <-> Director AND Player <-> Director if GM's favorite sits healthy on bench
-      if (isFav && benchStreak >= 2 && resultChar !== "W") {
+      // Notice: benching GM's favorite 3+ matches sparks Coach <-> Director friction EVEN WHEN WINNING!
+      if (isFav && ((benchStreak >= 2 && resultChar !== "W") || benchStreak >= 3)) {
         adjustCoachDirectorTrust(
           ctx,
           tid,
-          -9,
-          14,
-          `Любимчик гендиректора ${p.name} просидел на скамейке (${benchStreak} м.)`
+          resultChar === "W" ? -8 : -9,
+          resultChar === "W" ? 15 : 14,
+          `Любимчик гендиректора ${p.name} просидел на скамейке (${benchStreak} м.)${resultChar === "W" ? ", даже несмотря на победу" : ""}`
         );
         upsertConflict(ctx, {
           teamId: tid,
@@ -1063,7 +1219,9 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
           tensionDelta: 22,
           minTensionToOpen: 52,
           title: `${coach.name} ↔ ${dir.displayName}`,
-          summary: `Напряжение из-за игрового времени любимчика руководства (${p.name} не играет ${benchStreak} м. подряд, а команда теряет очки).`,
+          summary: resultChar === "W"
+            ? `Команда победила, но любимчик руководства (${p.name}) не играет ${benchStreak} м. подряд — гендиректор требует выпускать игрока.`
+            : `Напряжение из-за игрового времени любимчика руководства (${p.name} не играет ${benchStreak} м. подряд, а команда теряет очки).`,
           reasonTag: `Любимчик ${p.name} в запасе (${benchStreak} м.)`,
         });
 
@@ -1104,27 +1262,63 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
       }
     }
 
-    // 3. Evaluate Coach <-> Director conflict when trust drops or tension spikes
+    // 2b. Non-results policy clash: thin squad / budget strain can spark Coach <-> Director friction even on wins!
+    const coachTemp = detectCoachTemperament(coach);
+    const shortBenchOrAusterity = Number(t.budget || 0) < 0 || squad.length <= 15;
+    if (resultChar === "W" && shortBenchOrAusterity && coachTemp.kind !== "pragmatic") {
+      adjustCoachDirectorTrust(
+        ctx,
+        tid,
+        -6,
+        14,
+        Number(t.budget || 0) < 0
+          ? "Разногласия по ресурсам и бюджету клуба даже после победы"
+          : "Тренер требует усиления короткой скамейки несмотря на победы"
+      );
+    }
+
+    // 3. Evaluate Coach <-> Director conflict when trust drops or tension spikes (regardless of W/D/L)
     const cdRel = getOrInitCoachDirectorRelation(ctx, tid);
-    if (cdRel.trust <= 38 || cdRel.tension >= 62) {
+    if (cdRel.trust <= 44 || cdRel.tension >= 56) {
       upsertConflict(ctx, {
         teamId: tid,
         axis: "coach_director",
         coach,
         director: { directorKey: dir.directorKey, displayName: dir.displayName },
-        tensionDelta: resultChar === "L" ? 16 : 6,
-        minTensionToOpen: 52,
+        tensionDelta: resultChar === "L" ? 16 : 12,
+        minTensionToOpen: 50,
         title: `${coach.name} ↔ ${dir.displayName}`,
-        summary: `Доверие между тренером и генеральным директором опустилось до ${cdRel.trust}/100. Нарастают разногласия по результатам и управлению командой.`,
+        summary: resultChar === "W"
+          ? `Несмотря на победу (${gf}:${ga}), между тренером и гендиректором сохраняются острые разногласия (доверие ${cdRel.trust}/100).`
+          : `Доверие между тренером и генеральным директором опустилось до ${cdRel.trust}/100. Нарастают разногласия по управлению командой.`,
         reasonTag: `Доверие ${cdRel.trust}/100`,
       });
     }
 
-    // 4. Check for Dressing-Room Scandals when crisis conditions converge
+    // 4. Check for Dressing-Room Scandals when crisis conditions converge (also on tense draws / red-card wins / board rifts)
     const activeConflictsNow = (db.clubConflicts as ClubConflictRecord[]).filter(
       (c) => c.teamId === tid && c.status === "active"
     );
     const hasRedCardLoss = redCardPids.size > 0 && resultChar === "L";
+    const criticalBoardClash = activeConflictsNow.find(
+      (c) => c.axis === "coach_director" && (c.severity === "critical" || c.tension >= 78)
+    );
+
+    if (criticalBoardClash) {
+      createScandalIfNeeded(ctx, {
+        teamId: tid,
+        category: "board_rift",
+        severity: "major",
+        title: "Открытый конфликт между тренером и гендиректором",
+        summary: `В прессу просочились детали разногласий ${coach.name} и гендиректора ${dir.displayName} вокруг кадровой и игровой политики клуба.`,
+        tags: ["Тренер ↔ Гендир", `Доверие ${cdRel.trust}/100`],
+        involvedPlayers: [],
+        coachName: coach.name,
+        directorName: dir.displayName,
+        fixtureId: f.id,
+        matchLabel,
+      });
+    }
 
     if (resultChar === "L") {
       if (hasRedCardLoss && gd <= -2) {
@@ -1202,32 +1396,110 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
       }
     }
 
-    // 5. Recompute shame index and evaluate the Resignation Brink / Voluntary Exit
-    const prevStatus = pr.status;
-    recomputeCoachPressure(ctx, tid);
+    // 5. Recompute exit readiness index and evaluate Resignation Brink / Voluntary Exit
+    evaluateCoachExitOrBrink(ctx, tid, { ultimatumFailed, prevStatus: pr.status });
+  }
+}
 
-    const isGuaranteedResignByScore = pr.shameScore >= 94;
-    const isClassicFiveLossWalkout = pr.lossStreak >= 5 && pr.shameScore >= 74 && pr.pleaBonus <= 0;
+export function evaluateCoachExitOrBrink(
+  ctx: ClubDramaContext,
+  teamId: string,
+  opts: { ultimatumFailed?: boolean; prevStatus?: CoachPressureStatus } = {}
+) {
+  const db = ctx.getDb();
+  ensureDramaStores(db);
+  const t = ctx.team(teamId);
+  const coach = resolveClubHeadCoach(ctx, teamId);
+  if (!t || !coach) return;
 
-    if (ultimatumFailed || (!pr.ultimatum?.active && (isGuaranteedResignByScore || isClassicFiveLossWalkout))) {
-      executeVoluntaryCoachResignation(ctx, tid, {
-        type: ultimatumFailed ? "ultimatum_failed" : "voluntary",
-        reason: ultimatumFailed
-          ? `Тренер не выполнил ультиматум руководства и сам подал в отставку`
-          : pr.lossStreak >= 5
-            ? `Подал в отставку сам после ${pr.lossStreak} поражений подряд — стыдно перед командой и болельщиками (индекс ${pr.shameScore}/100)`
-            : `Подал в отставку по собственному желанию из-за системного кризиса и давления (индекс ${pr.shameScore}/100)`,
-      });
-    } else if (pr.status === "brink" && prevStatus !== "brink") {
-      pushNotification(db, ctx.uid, {
-        teamId: tid,
-        type: "coach_resignation_brink",
-        staffId: coach.id,
-        staffName: coach.name,
-        title: `⚠️ Тренер ${coach.name} на грани добровольной отставки (${pr.shameScore}/100)`,
-        message: `${coach.name} тяжело переживает результаты (${pr.lossStreak ? `${pr.lossStreak} поражений подряд` : `${pr.winlessStreak} игр без побед`}) и подумывает уйти сам. Откройте вкладку клуба «Атмосфера», чтобы уговорить его остаться, поставить ультиматум или отпустить по согласию сторон.`,
-      });
-    }
+  const pr = recomputeCoachPressure(ctx, teamId);
+  if (!pr || pr.status === "resigned") return;
+  const cdRel = getOrInitCoachDirectorRelation(ctx, teamId);
+  const prevStatus = opts.prevStatus ?? pr.status;
+
+  const activeConflicts = (db.clubConflicts as ClubConflictRecord[]).filter(
+    (c) => c.teamId === teamId && c.status === "active"
+  );
+  const activeScandals = (db.clubScandals as ClubScandalRecord[]).filter(
+    (s) => s.teamId === teamId && s.status === "active"
+  );
+  const playerCoachList = activeConflicts.filter((c) => c.axis === "player_coach");
+  const criticalPlayerCoachCount = playerCoachList.filter((c) => c.severity === "critical").length;
+  const isDressingRoomCollapse =
+    ((playerCoachList.length >= 3 && (criticalPlayerCoachCount >= 1 || pr.lossStreak === 0)) ||
+      (activeScandals.length >= 2 && pr.lossStreak === 0)) &&
+    pr.shameScore >= 72 &&
+    pr.pleaBonus <= 0;
+
+  const isSquadSellOffWalkout =
+    Number(pr.sellOffPoints || 0) >= 24 &&
+    pr.shameScore >= 74 &&
+    pr.pleaBonus <= 0;
+
+  const hasCriticalDirectorClash = activeConflicts.some(
+    (c) => c.axis === "coach_director" && (c.severity === "critical" || c.tension >= 78)
+  );
+  const isDirectorClashWalkout =
+    cdRel.trust <= 22 &&
+    hasCriticalDirectorClash &&
+    pr.shameScore >= 72 &&
+    pr.pleaBonus <= 0;
+
+  const isBurnoutWalkout =
+    Number(pr.burnoutPoints || 0) >= 20 &&
+    pr.shameScore >= 78 &&
+    pr.pleaBonus <= 0;
+
+  const isLongWinlessWalkout =
+    pr.winlessStreak >= 8 &&
+    pr.shameScore >= 74 &&
+    pr.pleaBonus <= 0;
+
+  const isGuaranteedResignByScore = pr.shameScore >= 94;
+  const isClassicFiveLossWalkout = pr.lossStreak >= 5 && pr.shameScore >= 74 && pr.pleaBonus <= 0;
+
+  const nonUltimatumTrigger =
+    isClassicFiveLossWalkout ||
+    isDressingRoomCollapse ||
+    isSquadSellOffWalkout ||
+    isDirectorClashWalkout ||
+    isBurnoutWalkout ||
+    isLongWinlessWalkout ||
+    isGuaranteedResignByScore;
+
+  if (opts.ultimatumFailed || (!pr.ultimatum?.active && nonUltimatumTrigger)) {
+    const reasonCategory: ResignReasonCategory = opts.ultimatumFailed
+      ? "ultimatum_failed"
+      : isClassicFiveLossWalkout
+        ? "losing_streak"
+        : isDressingRoomCollapse
+          ? "dressing_room"
+          : isSquadSellOffWalkout
+            ? "squad_selloff"
+            : isDirectorClashWalkout
+              ? "director_clash"
+              : isBurnoutWalkout
+                ? "burnout"
+                : isLongWinlessWalkout
+                  ? "winless_slump"
+                  : (pr.primaryTrigger || "losing_streak");
+
+    executeVoluntaryCoachResignation(ctx, teamId, {
+      type: opts.ultimatumFailed ? "ultimatum_failed" : "voluntary",
+      reasonCategory,
+    });
+  } else if (pr.status === "brink" && prevStatus !== "brink") {
+    const relNote = pr.goodDirectorRelation
+      ? ` При этом с гендиректором отношения отличные (${cdRel.trust}/100) — дело не в руководстве.`
+      : "";
+    pushNotification(db, ctx.uid, {
+      teamId,
+      type: "coach_resignation_brink",
+      staffId: coach.id,
+      staffName: coach.name,
+      title: `⚠️ Тренер ${coach.name} на грани добровольной отставки (${pr.shameScore}/100)`,
+      message: `${(pr.factors || [])[0] || `${coach.name} подумывает подать в отставку сам`}.${relNote} Откройте вкладку клуба «Атмосфера», чтобы обсудить будущее, поддержать тренера или расстаться по согласию сторон.`,
+    });
   }
 }
 
@@ -1299,6 +1571,78 @@ export function recordTransferRejectionDramaImpact(ctx: ClubDramaContext, teamId
     summary: `${p.name} недоволен тем, что генеральный директор отклонил предложение о переходе.`,
     reasonTag: "Отказ по трансферу",
   });
+}
+
+export function recordKeyPlayerSaleDramaImpact(
+  ctx: ClubDramaContext,
+  teamId: string,
+  player: any,
+  opts: { isLoan?: boolean; feeEuros?: number } = {}
+) {
+  const db = ctx.getDb();
+  ensureDramaStores(db);
+  const coach = resolveClubHeadCoach(ctx, teamId);
+  if (!coach || !player) return;
+
+  const favList = Array.isArray(db.clubFavoritePlayers?.[teamId])
+    ? db.clubFavoritePlayers[teamId]
+    : db.clubFavoritePlayers?.[teamId]?.playerId
+      ? [db.clubFavoritePlayers[teamId]]
+      : [];
+  const isFav = favList.some((f: any) => f?.playerId === player.id);
+  const ovr = Number(player.ovr || player.rating || 0);
+  const isKeyPlayer = Boolean(player.starter || ovr >= 74 || isFav);
+  if (!isKeyPlayer) return;
+
+  const dir = resolveDirectorIdentity(ctx.getRelationshipsCtx(), teamId);
+  const pr = getOrInitCoachPressure(ctx, teamId);
+  const prevStatus = pr?.status || "calm";
+  if (pr) {
+    const addSellOff = (ovr >= 78 || isFav) ? 16 : 12;
+    pr.sellOffPoints = clamp(Number(pr.sellOffPoints || 0) + addSellOff, 0, 32);
+  }
+
+  adjustCoachDirectorTrust(
+    ctx,
+    teamId,
+    -11,
+    18,
+    `Продажа ключевого игрока ${player.name} без учёта мнения штаба`
+  );
+  upsertConflict(ctx, {
+    teamId,
+    axis: "coach_director",
+    coach,
+    director: { directorKey: dir.directorKey, displayName: dir.displayName },
+    tensionDelta: 18,
+    minTensionToOpen: 50,
+    title: `${coach.name} ↔ ${dir.displayName}`,
+    summary: `Даже вне зависимости от текущих результатов тренер возмущён тем, что руководство отпустило важного игрока (${player.name}${opts.isLoan ? ", аренда" : ""}) без усиления взамен.`,
+    reasonTag: `Уход лидера: ${player.name}`,
+  });
+
+  evaluateCoachExitOrBrink(ctx, teamId, { prevStatus });
+}
+
+export function recordTransferArrivalDramaCooling(
+  ctx: ClubDramaContext,
+  teamId: string,
+  player: any
+) {
+  const db = ctx.getDb();
+  ensureDramaStores(db);
+  const coach = resolveClubHeadCoach(ctx, teamId);
+  if (!coach || !player) return;
+
+  const ovr = Number(player.ovr || player.rating || 0);
+  const pr = getOrInitCoachPressure(ctx, teamId);
+  if (pr && ovr >= 72) {
+    pr.sellOffPoints = clamp(Number(pr.sellOffPoints || 0) - 9, 0, 32);
+  }
+  if (ovr >= 74) {
+    adjustCoachDirectorTrust(ctx, teamId, 4, -7, `Усиление состава: подписан ${player.name}`);
+  }
+  recomputeCoachPressure(ctx, teamId);
 }
 
 export function getClubDramaSnapshot(ctx: ClubDramaContext, teamId: string) {
@@ -1519,7 +1863,13 @@ export function resolveClubConflictOrScandal(
       if (cf.axis === "coach_director") {
         return { ok: false, error: "Для конфликта тренера и гендиректора выберите компромисс или поддержку тренера." };
       }
-      adjustCoachDirectorTrust(ctx, teamId, -14, 18, `Гендир поддержал игрока ${cf.playerName || ""} в обход тренера`);
+      const cdAfter = adjustCoachDirectorTrust(
+        ctx,
+        teamId,
+        -14,
+        18,
+        `Гендир поддержал игрока ${cf.playerName || ""} в обход тренера`
+      );
       if (cf.playerId) {
         recordDirectorBond(ctx.getRelationshipsCtx(), teamId, cf.playerId, 12, "Гендиректор поддержал игрока в конфликте");
       }
@@ -1529,6 +1879,20 @@ export function resolveClubConflictOrScandal(
       cf.resolutionLabel = `Руководство поддержало ${playerObj?.name || "игрока"}`;
       cf.resolvedAt = nowIso;
       cf.updatedAt = nowIso;
+      if (coach && (cdAfter.trust <= 52 || cdAfter.tension >= 50)) {
+        const dir = resolveDirectorIdentity(ctx.getRelationshipsCtx(), teamId);
+        upsertConflict(ctx, {
+          teamId,
+          axis: "coach_director",
+          coach,
+          director: { directorKey: dir.directorKey, displayName: dir.displayName },
+          tensionDelta: 16,
+          minTensionToOpen: 50,
+          title: `${coach.name} ↔ ${dir.displayName}`,
+          summary: `Гендиректор публично встал на сторону игрока (${cf.playerName || "футболиста"}) в споре со штабом — авторитет тренера подорван независимо от результатов команды.`,
+          reasonTag: "Поддержка игрока в обход тренера",
+        });
+      }
     } else if (params.action === "mediate" || params.action === "tactical_compromise") {
       adjustCoachDirectorTrust(ctx, teamId, 9, -18, `Примирение сторон (${cf.title})`);
       if (cf.playerId) {
@@ -1578,11 +1942,31 @@ export function resolveClubConflictOrScandal(
     }
     sc.resolutionLabel = "Руководство поддержало главного тренера";
   } else if (params.action === "support_player") {
-    adjustCoachDirectorTrust(ctx, teamId, -16, 20, `Гендиректор поддержал игроков против тренера (${sc.title})`);
+    const cdAfter = adjustCoachDirectorTrust(
+      ctx,
+      teamId,
+      -16,
+      20,
+      `Гендиректор поддержал игроков против тренера (${sc.title})`
+    );
     for (const pid of sc.involvedPlayerIds) {
       recordDirectorBond(ctx.getRelationshipsCtx(), teamId, pid, 10, "Гендиректор встал на сторону раздевалки");
       const pm = (db.playerMorale[pid] ||= { coachFriction: 0 });
       pm.coachFriction = Math.max(0, Number(pm.coachFriction || 0) - 16);
+    }
+    if (coach && (cdAfter.trust <= 54 || cdAfter.tension >= 50)) {
+      const dir = resolveDirectorIdentity(ctx.getRelationshipsCtx(), teamId);
+      upsertConflict(ctx, {
+        teamId,
+        axis: "coach_director",
+        coach,
+        director: { directorKey: dir.directorKey, displayName: dir.displayName },
+        tensionDelta: 18,
+        minTensionToOpen: 50,
+        title: `${coach.name} ↔ ${dir.displayName}`,
+        summary: `В скандале «${sc.title}» руководство приняло сторону игроков — между тренером и гендиректором возник открытый разлад.`,
+        reasonTag: "Поддержка раздевалки против тренера",
+      });
     }
     sc.resolutionLabel = "Руководство встало на сторону игроков";
   } else if (params.action === "fine_discipline") {
