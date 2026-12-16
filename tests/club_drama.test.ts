@@ -309,18 +309,31 @@ describe("Club Drama: voluntary coach resignation, conflicts & scandals", () => 
     }
   });
 
-  it("sparks coach-director conflict even during winning streak on key sell-off or benching GM favorite", () => {
+  it("sparks coach-director conflict on wins via GM lineup interference or key sell-off, and player-director when GM benches own favorite", () => {
     const { db, ctx } = makeDramaHarness();
     db.clubFavoritePlayers.t1 = [{ playerId: "p3", playerName: "Игорь Дмитриев", benchStreak: 3 }];
 
-    // Even a 3:0 win can ignite coach_director if GM's favorite stays benched 3+ matches AND GM sells a key starter
-    const { f, m } = makeFixtureAndMatch("fx_win_clash", 3, 0, { starters: ["p1", "p2"], bench: ["p3"] });
-    evaluateClubDramaAfterMatch(ctx, f, m);
-    recordKeyPlayerSaleDramaImpact(ctx, "t1", { id: "p1", name: "Александр Соболев", starter: true, ovr: 79 });
+    // 1) GM left their own favorite (p3) on the bench -> player_director (GM picked the XI!)
+    const { f: f1, m: m1 } = makeFixtureAndMatch("fx_win_fav_bench", 2, 0, { starters: ["p1", "p2"], bench: ["p3"] });
+    evaluateClubDramaAfterMatch(ctx, f1, m1);
+    let snap = getClubDramaSnapshot(ctx, "t1");
+    assert.ok(
+      snap.activeConflicts.some((c: any) => c.axis === "player_director" && c.playerId === "p3"),
+      "Benching GM's own favorite should blame the GM (player_director)"
+    );
 
-    const snap = getClubDramaSnapshot(ctx, "t1");
-    const cdConflict = snap.activeConflicts.find((c: any) => c.axis === "coach_director");
-    assert.ok(cdConflict, "coach_director conflict should ignite even when team is winning");
+    // 2) GM puts weaker favorite (p3, ovr 73) into starting XI while stronger starter (p1, ovr 78) sits unused -> coach_director EVEN ON A WIN!
+    const { f: f2, m: m2 } = makeFixtureAndMatch("fx_win_fav_forced", 3, 0, { starters: ["p2", "p3"], bench: ["p1"] });
+    evaluateClubDramaAfterMatch(ctx, f2, m2);
+    snap = getClubDramaSnapshot(ctx, "t1");
+    assert.ok(
+      snap.activeConflicts.some((c: any) => c.axis === "coach_director"),
+      "Forcing a weaker favorite into XI over a stronger starter should spark coach_director even in a 3:0 win"
+    );
+
+    // 3) Selling a key starter (p1) adds sellOffPts and escalates coach_director even while winning
+    recordKeyPlayerSaleDramaImpact(ctx, "t1", { id: "p1", name: "Александр Соболев", starter: true, ovr: 79 });
+    snap = getClubDramaSnapshot(ctx, "t1");
     assert.ok((snap.coachPressure?.breakdown?.sellOffPts || 0) >= 12);
   });
 

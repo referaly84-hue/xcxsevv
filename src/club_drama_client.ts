@@ -308,7 +308,7 @@ export function renderClubDramaTab(
       <div class="row sp" style="gap:10px;flex-wrap:wrap;margin-bottom:10px">
         <div>
           <h3 style="margin:0">⚡ Активные конфликты в клубе (${activeConflicts.length})</h3>
-          <div class="small muted">Возникают из-за нехватки игровой практики, удалений, поражений, жёстких бесед и вмешательства в состав.</div>
+          <div class="small muted">Возникают из-за вмешательства в состав, нехватки практики на заменах, продаж лидеров, удалений, поражений и жёстких бесед.</div>
         </div>
         <div class="row" style="gap:5px;flex-wrap:wrap">
           <button type="button" class="btn sm ${DRAMA_AXIS_FILTER === 'all' ? '' : 'alt'}" data-cfl-filter="all" style="white-space:nowrap">Все (${activeConflicts.length})</button>
@@ -336,11 +336,15 @@ export function renderClubDramaTab(
                 <div style="font-weight:700;font-size:14.5px;margin-bottom:4px">${e(cf.title)}</div>
                 <div class="small" style="color:#334155;line-height:1.45">${e(cf.summary)}</div>
                 <div class="drama-actions-row">
-                  ${cf.axis !== 'coach_director' ? `
+                  ${cf.axis === 'player_coach' ? `
                     <button type="button" class="btn sm alt" data-resolve-type="conflict" data-resolve-id="${e(cf.id)}" data-resolve-act="support_coach" style="white-space:nowrap">👔 Поддержать тренера</button>
                     <button type="button" class="btn sm alt" data-resolve-type="conflict" data-resolve-id="${e(cf.id)}" data-resolve-act="support_player" style="white-space:nowrap">⚽ Встать на сторону игрока</button>
                     <button type="button" class="btn sm" data-resolve-type="conflict" data-resolve-id="${e(cf.id)}" data-resolve-act="mediate" style="white-space:nowrap">🤝 Примирить на встрече</button>
                     <button type="button" class="btn sm warn" data-resolve-type="conflict" data-resolve-id="${e(cf.id)}" data-resolve-act="fine_discipline" style="white-space:nowrap">⚖️ Жёсткая дисциплина</button>
+                  ` : cf.axis === 'player_director' ? `
+                    <button type="button" class="btn sm" data-resolve-type="conflict" data-resolve-id="${e(cf.id)}" data-resolve-act="mediate" style="white-space:nowrap">🤝 Уладить в личной беседе</button>
+                    <button type="button" class="btn sm alt" data-resolve-type="conflict" data-resolve-id="${e(cf.id)}" data-resolve-act="support_player" style="white-space:nowrap">🗣️ Пойти навстречу игроку</button>
+                    <button type="button" class="btn sm warn" data-resolve-type="conflict" data-resolve-id="${e(cf.id)}" data-resolve-act="fine_discipline" style="white-space:nowrap">⚖️ Потребовать субординации</button>
                   ` : `
                     <button type="button" class="btn sm" data-resolve-type="conflict" data-resolve-id="${e(cf.id)}" data-resolve-act="tactical_compromise" style="white-space:nowrap">💬 Найти компромисс</button>
                     <button type="button" class="btn sm alt" data-resolve-type="conflict" data-resolve-id="${e(cf.id)}" data-resolve-act="support_coach" style="white-space:nowrap">👔 Выразить доверие тренеру</button>

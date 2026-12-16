@@ -1152,6 +1152,12 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
         : [];
     const favPidSet = new Set(favoriteEntries.map((x) => x.playerId));
 
+    const coachTemp = detectCoachTemperament(coach);
+    const coachKeyForRel = makeCoachKey(coach);
+    const maxUnusedBenchOvr = squad
+      .filter((bp: any) => bp?.id && bench.has(bp.id) && !usedIds.has(bp.id))
+      .reduce((mx: number, bp: any) => Math.max(mx, Number(bp.ovr || bp.rating || 0)), 0);
+
     const conflictPlayersInvolved: any[] = [];
     let openedNewPlayerCoach = false;
     let openedNewPlayerDirector = false;
@@ -1165,9 +1171,12 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
       const favEntry = favoriteEntries.find((x) => x.playerId === p.id);
       const benchStreak = Number(favEntry?.benchStreak || 0);
       const pRat = ratingByPid.get(p.id);
+      const pOvr = Number(p.ovr || p.rating || 0);
+      const coachBond = Number(db.playerRelationships?.[p.id]?.coachBonds?.[coachKeyForRel]?.score ?? 50);
 
-      // A) Player <-> Coach trigger: unused on bench in defeat, red card in defeat, or accumulated coachFriction
-      const unusedStarterOnBench = bench.has(p.id) && !usedIds.has(p.id) && (p.starter || fiery || Number(p.ovr || p.rating || 0) >= 72);
+      // A) Player <-> Coach trigger: unused sub during match, red card in defeat, or training/tactical friction in slump
+      // (Note: the GM picks the starting XI, while the head coach runs substitutions, tactics, training & discipline.)
+      const unusedStarterOnBench = bench.has(p.id) && !usedIds.has(p.id) && (p.starter || fiery || pOvr >= 72);
       const gotRedInLoss = redCardPids.has(p.id) && resultChar === "L";
       const poorSlumpDay = resultChar === "L" && (pr.lossStreak >= 3 || gd <= -3) && (fiery || friction >= 38);
 
@@ -1178,8 +1187,8 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
           const reasonTag = gotRedInLoss
             ? `Удаление в проигранном матче (${matchLabel})`
             : unusedStarterOnBench
-              ? `Просидел в запасе при поражении от «${oppName}»`
-              : `Недоволен тактикой при серии неудач (${pr.lossStreak} пор.)`;
+              ? `Не вышел на замену при поражении от «${oppName}»`
+              : `Недоволен тренировками и тактикой (${pr.lossStreak} пор.)`;
           const res = upsertConflict(ctx, {
             teamId: tid,
             axis: "player_coach",
@@ -1192,8 +1201,8 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
             summary: gotRedInLoss
               ? `После удаления в матче ${matchLabel} главный тренер устроил жёсткий разбор — ${p.name} огрызнулся в ответ.`
               : unusedStarterOnBench
-                ? `${p.name} остался на скамейке в проигранном матче с «${oppName}» и считает, что тренер губит его форму.`
-                : `${p.name} открыто ставит под сомнение методы и план ${coach.name} на фоне серии поражений.`,
+                ? `Команда уступила «${oppName}», а ${coach.name} так и не выпустил ${p.name} на замену — игрок недоволен тренерскими заменами и работой на тренировках.`
+                : `${p.name} открыто ставит под сомнение тренировки и тактический план ${coach.name} на фоне серии поражений.`,
             reasonTag,
           });
           if (res.conflict) conflictPlayersInvolved.push(p);
@@ -1201,46 +1210,67 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
         }
       }
 
-      // B) Coach <-> Director AND Player <-> Director if GM's favorite sits healthy on bench
-      // Notice: benching GM's favorite 3+ matches sparks Coach <-> Director friction EVEN WHEN WINNING!
+      // B1) Player <-> Director: GM chose this player as club favorite yet left them out of the starting XI repeatedly
       if (isFav && ((benchStreak >= 2 && resultChar !== "W") || benchStreak >= 3)) {
+        recordDirectorBond(
+          ctx.getRelationshipsCtx(),
+          tid,
+          p.id,
+          -8,
+          "Гендиректор назначил любимчиком клуба, но не ставит в стартовый состав"
+        );
+        const pDirRes = upsertConflict(ctx, {
+          teamId: tid,
+          axis: "player_director",
+          playerId: p.id,
+          playerName: p.name,
+          director: { directorKey: dir.directorKey, displayName: dir.displayName },
+          tensionDelta: benchStreak >= 3 ? 18 : 14,
+          minTensionToOpen: 52,
+          title: `${p.name} ↔ ${dir.displayName}`,
+          summary: `${p.name} разочарован: вы сами выбрали его любимчиком клуба, но уже ${benchStreak} м. подряд оставляете вне стартового состава.`,
+          reasonTag: `Любимчик вне старта (${benchStreak} м.)`,
+        });
+        if (pDirRes.openedNow) openedNewPlayerDirector = true;
+      }
+
+      // B2) Coach <-> Director: GM interferes with sporting merit in the starting XI (works even on WINS!)
+      // - Case 1: GM starts a lower-rated favorite ahead of a noticeably stronger unused bench player (+3 OVR)
+      // - Case 2: GM keeps coach's trusted leader (coachBond >= 62) or drops a top starter (OVR >= 77) before a heavy defeat
+      const forcedWeakerFavIntoXI =
+        isFav &&
+        starters.has(p.id) &&
+        maxUnusedBenchOvr >= pOvr + 3;
+      const sidelinedCoachLeader =
+        bench.has(p.id) &&
+        !isFav &&
+        (coachBond >= 62 || (coachTemp.kind !== "pragmatic" && p.starter && pOvr >= 77 && resultChar === "L" && gd <= -3));
+
+      if (forcedWeakerFavIntoXI || sidelinedCoachLeader) {
         adjustCoachDirectorTrust(
           ctx,
           tid,
-          resultChar === "W" ? -8 : -9,
-          resultChar === "W" ? 15 : 14,
-          `Любимчик гендиректора ${p.name} просидел на скамейке (${benchStreak} м.)${resultChar === "W" ? ", даже несмотря на победу" : ""}`
+          forcedWeakerFavIntoXI ? -8 : -7,
+          forcedWeakerFavIntoXI ? 16 : 14,
+          forcedWeakerFavIntoXI
+            ? `Гендиректор поставил в старт любимчика ${p.name} вместо более сильного игрока`
+            : `Гендиректор оставил ключевого игрока ${p.name} вне стартового состава`
         );
         upsertConflict(ctx, {
           teamId: tid,
           axis: "coach_director",
           coach,
           director: { directorKey: dir.directorKey, displayName: dir.displayName },
-          tensionDelta: 22,
+          tensionDelta: forcedWeakerFavIntoXI ? 22 : 18,
           minTensionToOpen: 52,
           title: `${coach.name} ↔ ${dir.displayName}`,
-          summary: resultChar === "W"
-            ? `Команда победила, но любимчик руководства (${p.name}) не играет ${benchStreak} м. подряд — гендиректор требует выпускать игрока.`
-            : `Напряжение из-за игрового времени любимчика руководства (${p.name} не играет ${benchStreak} м. подряд, а команда теряет очки).`,
-          reasonTag: `Любимчик ${p.name} в запасе (${benchStreak} м.)`,
+          summary: forcedWeakerFavIntoXI
+            ? `Вы поставили в стартовый состав своего любимчика (${p.name}), оставив в запасе более сильного футболиста — ${coach.name} возмущён вмешательством в спортивный выбор${resultChar === "W" ? ", даже несмотря на победу" : ""}.`
+            : `Гендиректор оставил важного игрока (${p.name}) вне стартового состава — ${coach.name} считает, что такое кадровое решение бьёт по игровой модели команды.`,
+          reasonTag: forcedWeakerFavIntoXI
+            ? `Любимчик в старте (${p.name})`
+            : `Лидер ${p.name} вне основы`,
         });
-
-        if (benchStreak >= 3) {
-          recordDirectorBond(ctx.getRelationshipsCtx(), tid, p.id, -8, "Разочарован отсутствием поддержки со стороны клуба при потере места в составе");
-          const pDirRes = upsertConflict(ctx, {
-            teamId: tid,
-            axis: "player_director",
-            playerId: p.id,
-            playerName: p.name,
-            director: { directorKey: dir.directorKey, displayName: dir.displayName },
-            tensionDelta: 16,
-            minTensionToOpen: 52,
-            title: `${p.name} ↔ ${dir.displayName}`,
-            summary: `${p.name} недоумевает: несмотря на статус любимчика гендиректора, клуб никак не защищает его место в составе.`,
-            reasonTag: `Недоволен статусом запасного (${benchStreak} м.)`,
-          });
-          if (pDirRes.openedNow) openedNewPlayerDirector = true;
-        }
       }
 
       // C) Existing very low director bond + losing crisis triggers Player <-> Director tension
@@ -1263,8 +1293,7 @@ export function evaluateClubDramaAfterMatch(ctx: ClubDramaContext, f: any, m: an
     }
 
     // 2b. Non-results policy clash: thin squad / budget strain can spark Coach <-> Director friction even on wins!
-    const coachTemp = detectCoachTemperament(coach);
-    const shortBenchOrAusterity = Number(t.budget || 0) < 0 || squad.length <= 15;
+    const shortBenchOrAusterity = Number(t.budget || 0) < 0 || (squad.length >= 11 && squad.length <= 15);
     if (resultChar === "W" && shortBenchOrAusterity && coachTemp.kind !== "pragmatic") {
       adjustCoachDirectorTrust(
         ctx,
@@ -1863,23 +1892,34 @@ export function resolveClubConflictOrScandal(
       if (cf.axis === "coach_director") {
         return { ok: false, error: "Для конфликта тренера и гендиректора выберите компромисс или поддержку тренера." };
       }
+      const isPlayerDirector = cf.axis === "player_director";
       const cdAfter = adjustCoachDirectorTrust(
         ctx,
         teamId,
-        -14,
-        18,
-        `Гендир поддержал игрока ${cf.playerName || ""} в обход тренера`
+        isPlayerDirector ? -4 : -14,
+        isPlayerDirector ? 5 : 18,
+        isPlayerDirector
+          ? `Гендир пошёл навстречу игроку ${cf.playerName || ""} в личном споре`
+          : `Гендир поддержал игрока ${cf.playerName || ""} в обход тренера`
       );
       if (cf.playerId) {
-        recordDirectorBond(ctx.getRelationshipsCtx(), teamId, cf.playerId, 12, "Гендиректор поддержал игрока в конфликте");
+        recordDirectorBond(
+          ctx.getRelationshipsCtx(),
+          teamId,
+          cf.playerId,
+          12,
+          isPlayerDirector ? "Гендиректор пошёл навстречу и пообещал игроку внимание" : "Гендиректор поддержал игрока в конфликте"
+        );
       }
       if (pMor) pMor.coachFriction = Math.max(0, Number(pMor.coachFriction || 0) - 18);
       cf.status = "resolved";
       cf.resolutionAction = params.action;
-      cf.resolutionLabel = `Руководство поддержало ${playerObj?.name || "игрока"}`;
+      cf.resolutionLabel = isPlayerDirector
+        ? `Гендиректор пошёл навстречу ${playerObj?.name || "игроку"}`
+        : `Руководство поддержало ${playerObj?.name || "игрока"}`;
       cf.resolvedAt = nowIso;
       cf.updatedAt = nowIso;
-      if (coach && (cdAfter.trust <= 52 || cdAfter.tension >= 50)) {
+      if (!isPlayerDirector && coach && (cdAfter.trust <= 52 || cdAfter.tension >= 50)) {
         const dir = resolveDirectorIdentity(ctx.getRelationshipsCtx(), teamId);
         upsertConflict(ctx, {
           teamId,
