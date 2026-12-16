@@ -872,17 +872,34 @@ function openDirectorDetailsModal(directorKey: any) {
         ? `<img src="${__cliCtx.e(d.photoUrl)}" alt="" style="width:48px;height:48px;border-radius:50%;object-fit:cover;border:2px solid #bfdbfe">`
         : `<div style="width:48px;height:48px;border-radius:50%;background:#eff6ff;border:2px solid #bfdbfe;color:#1e40af;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800">${__cliCtx.e(initialLetter)}</div>`;
 
+      const me = __cliCtx.S?.me || {};
+      const editTeamId = d.currentTeamId || (Array.isArray(d.managedTeams) && d.managedTeams[0]?.id) || '';
+      const canEditName = Boolean(
+        d.isHuman &&
+        editTeamId &&
+        (me.role === 'admin' || (me.role === 'club' && (me.teamId === editTeamId || (Array.isArray(d.managedTeams) && d.managedTeams.some((mt: any) => mt.id === me.teamId)))))
+      );
+      const tgDefName = String(d.telegramDefaultName || '').trim();
+
       card.innerHTML = `
         <div class="row sp" style="align-items:flex-start;gap:12px;margin-bottom:14px">
-          <div class="row" style="gap:12px;align-items:center">
+          <div class="row" style="gap:12px;align-items:center;flex:1">
             ${avatarHtml}
-            <div>
+            <div style="flex:1;min-width:0">
               <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
                 <span class="tag sm" style="background:#eff6ff;color:#1e40af;border-color:#bfdbfe;font-weight:700">👔 Гендиректор</span>
-                <h3 style="margin:0;font-size:19px">${__cliCtx.e(d.displayName || 'Гендиректор')}</h3>
+                <h3 id="dm_dir_name" style="margin:0;font-size:19px">${__cliCtx.e(d.displayName || 'Гендиректор')}</h3>
                 ${d.telegramUsername ? `<span class="tag sm" style="background:#f1f5f9;color:#334155">@${__cliCtx.e(String(d.telegramUsername).replace(/^@/, ''))}</span>` : ''}
+                ${canEditName ? `<button type="button" class="btn alt sm" id="dm_edit_name_btn" style="padding:2px 8px;min-height:0;font-size:11.5px" title="Изменить имя генерального директора">✏️ Изменить имя</button>` : ''}
                 ${!d.isHuman ? `<span class="tag sm" style="background:#f8fafc;color:#64748b">ИИ-управление</span>` : ''}
               </div>
+              ${canEditName ? `
+                <div id="dm_edit_name_row" style="display:none;margin-top:8px;gap:6px;align-items:center;flex-wrap:wrap">
+                  <input id="dm_edit_name_inp" maxlength="60" value="${__cliCtx.e(d.displayName || '')}" placeholder="Имя / никнейм" style="max-width:230px;padding:5px 9px;font-size:13px">
+                  <button type="button" class="btn sm" id="dm_edit_name_save">Сохранить</button>
+                  ${tgDefName && tgDefName !== d.displayName ? `<button type="button" class="btn alt sm" id="dm_edit_name_tg" title="Вернуть имя из Telegram: ${__cliCtx.e(tgDefName)}">✈️ Из Telegram</button>` : ''}
+                  <button type="button" class="btn alt sm" id="dm_edit_name_cancel">Отмена</button>
+                </div>` : ''}
               <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13px;color:#475569">
                 ${d.currentTeamLogo ? `<img class="t-logo sm" src="${d.currentTeamLogo}" alt="" style="width:20px;height:20px">` : ''}
                 ${d.currentTeamId
@@ -926,6 +943,40 @@ function openDirectorDetailsModal(directorKey: any) {
           <button type="button" class="btn" id="dm_close_btn">Закрыть</button>
         </div>
       `;
+
+      const editBtn = mEl.querySelector('#dm_edit_name_btn');
+      const editRow = mEl.querySelector('#dm_edit_name_row');
+      const editInp = mEl.querySelector('#dm_edit_name_inp');
+      if (editBtn && editRow) {
+        editBtn.addEventListener('click', () => {
+          const opening = editRow.style.display === 'none';
+          editRow.style.display = opening ? 'flex' : 'none';
+          if (opening && editInp) {
+            editInp.focus();
+            editInp.select?.();
+          }
+        });
+      }
+      mEl.querySelector('#dm_edit_name_cancel')?.addEventListener('click', () => {
+        if (editRow) editRow.style.display = 'none';
+      });
+      const saveDirectorName = async (payload: any) => {
+        const res = await __cliCtx.act(() => __cliCtx.api('/club/director-name', payload));
+        if (!res) return;
+        __cliCtx.toast(res.message || 'Имя гендиректора обновлено');
+        close();
+        const appEl = document.querySelector('#app');
+        if (appEl && location.hash.startsWith('#/club')) __cliCtx.pgClub(appEl);
+        openDirectorDetailsModal(res.director?.directorKey || directorKey);
+      };
+      mEl.querySelector('#dm_edit_name_save')?.addEventListener('click', () => {
+        const v = String(editInp?.value || '').trim();
+        if (v.length < 2) return __cliCtx.toast('Введите имя (минимум 2 символа)', true);
+        saveDirectorName({ displayName: v, teamId: editTeamId });
+      });
+      mEl.querySelector('#dm_edit_name_tg')?.addEventListener('click', () => {
+        saveDirectorName({ resetToTelegram: true, teamId: editTeamId });
+      });
 
       mEl.querySelector('#dm_close_top')?.addEventListener('click', close);
       mEl.querySelector('#dm_close_btn')?.addEventListener('click', close);

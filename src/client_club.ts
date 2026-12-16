@@ -133,10 +133,8 @@ async function pgClub(app: any) {
       <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
         <span class="tag sm" style="background:#eff6ff;color:#1e40af;border-color:#bfdbfe;font-weight:700">👔 Генеральный директор</span>
         ${topDir?.isHuman ? `
-          <button type="button" data-director-stats="${__cliCtx.e(topDirKey)}" style="background:none;border:0;padding:0;margin:0;cursor:pointer;font:inherit;font-size:15px;font-weight:800;color:#1d4ed8;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px" title="Открыть досье и статистику генерального директора">${__cliCtx.e(topDir.displayName || 'Руководитель клуба')}</button>
+          <button type="button" data-director-stats="${__cliCtx.e(topDirKey)}" style="background:none;border:0;padding:0;margin:0;cursor:pointer;font:inherit;font-size:15px;font-weight:800;color:#1d4ed8;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px" title="Открыть статистику и сменить имя гендиректора">${__cliCtx.e(topDir.displayName || 'Руководитель клуба')}</button>
           ${topDir.telegramUsername ? `<span class="muted small">@${__cliCtx.e(String(topDir.telegramUsername).replace(/^@/, ''))}</span>` : ''}
-          <button type="button" class="btn alt sm" data-director-stats="${__cliCtx.e(topDirKey)}" style="padding:2px 8px;min-height:0;font-size:11.5px" title="Открыть статистику генерального директора">📊 Статистика</button>
-          <button type="button" class="btn alt sm" id="btn_edit_director_name_top" style="padding:2px 8px;min-height:0;font-size:11.5px" title="Указать ваше имя как генерального директора клуба">✏️ Имя</button>
         ` : `<span class="muted small" style="font-weight:600">ИИ-управление (владелец не назначен)</span>`}
         ${topFavItems.length ? `
           <span class="muted small">·</span>
@@ -256,7 +254,6 @@ async function pgClub(app: any) {
       };
     });
   };
-  __cliCtx.$('#btn_edit_director_name_top') && (__cliCtx.$('#btn_edit_director_name_top').onclick = openDirectorNameModal);
   __cliCtx.$('#tsel') && (__cliCtx.$('#tsel').onchange = (ev: any) => { __cliCtx.CLUB_TID = ev.target.value; __cliCtx.refreshCornerLocksState(); pgClub(app); });
   __cliCtx.$('#btn_edit_club_rep') && (__cliCtx.$('#btn_edit_club_rep').onclick = () => __cliCtx.openClubReputationModal({
     team: c.team,

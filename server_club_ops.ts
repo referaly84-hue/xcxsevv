@@ -1276,6 +1276,9 @@ __srvCtx.app.get("/api/club", __srvCtx.needClub, async (req, res) => {
     toName: __srvCtx.tn(x.to) || x.toName
   }));
   const isAdmin = req.me?.role === "admin";
+  if (!isAdmin && req.me?.role === "club" && (req.headers["x-tg-id"] || req.headers["x-tg-name"] || req.headers["x-tg-username"])) {
+    __srvCtx.linkTelegramToClub(__srvCtx.getAdsCtx(), req.tid, req);
+  }
   if (pruneUnavailableFromSavedLineups(req.tid)) __srvCtx.save();
   const refDate = up[0]?.date || today;
   const squadFatCalc = isAdmin ? __srvCtx.computePlayerFatigue(req.tid, { date: refDate, id: up[0]?.id }) : null;

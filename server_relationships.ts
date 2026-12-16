@@ -264,20 +264,42 @@ export function resolveDirectorIdentity(ctx: RelationshipsContext, teamId: strin
     for (const [k, tid] of Object.entries(db.telegramClubLinks)) {
       if (tid === teamId) {
         tgId = String(k).replace(/^tg_/, "");
-        const u = db.telegramUsers?.[k];
-        if (u?.username && !tgUsername) tgUsername = String(u.username).replace(/^@/, "");
         break;
       }
     }
   }
+  const tgUser = tgId ? db?.telegramUsers?.[`tg_${tgId}`] : null;
+  if (tgUser?.username && !tgUsername) {
+    tgUsername = String(tgUser.username).replace(/^@/, "").trim();
+  }
+  const isGenericName = (s: string) =>
+    !s ||
+    /^(участник|владелец|зритель рпл|администратор лиги)$/i.test(s) ||
+    /^владелец фк\b/i.test(s) ||
+    /^user\s+\d+$/i.test(s);
 
+  const tgFullName = String(
+    [tgUser?.firstName, tgUser?.lastName].filter(Boolean).join(" ").trim() ||
+    tgUser?.displayName ||
+    ""
+  ).trim();
   const rawName = String(prof?.displayName || "").trim();
-  const isGeneric = !rawName || /^(участник|владелец|зритель рпл|администратор лиги)$/i.test(rawName) || /^владелец фк\b/i.test(rawName);
-  const displayName = !isGeneric
-    ? rawName
-    : tgUsername
-      ? `@${tgUsername}`
-      : `Гендиректор «${teamName}»`;
+  const hasRealTgName = !isGenericName(tgFullName) && !tgFullName.startsWith("@");
+
+  let displayName = "";
+  if (prof?.customName && !isGenericName(rawName)) {
+    displayName = rawName;
+  } else if (!isGenericName(rawName) && !rawName.startsWith("@")) {
+    displayName = rawName;
+  } else if (hasRealTgName) {
+    displayName = tgFullName;
+  } else if (!isGenericName(rawName)) {
+    displayName = rawName;
+  } else if (tgUsername) {
+    displayName = `@${tgUsername}`;
+  } else {
+    displayName = `Гендиректор «${teamName}»`;
+  }
 
   const directorKey = tgId ? `tg_${tgId}` : `club_${teamId}`;
   return {
@@ -288,7 +310,7 @@ export function resolveDirectorIdentity(ctx: RelationshipsContext, teamId: strin
     telegramId: tgId,
     teamId,
     teamName,
-    hasCustomName: !isGeneric,
+    hasCustomName: Boolean(prof?.customName && !isGenericName(rawName)),
   };
 }
 
@@ -1448,6 +1470,13 @@ export function buildDirectorStats(ctx: RelationshipsContext, keyOrTeam: string,
       displayName: entry.displayName,
       telegramUsername: entry.telegramUsername,
       telegramId: entry.telegramId,
+      telegramDefaultName: (() => {
+        const u = entry.telegramId ? db.telegramUsers?.[`tg_${entry.telegramId}`] : null;
+        const nm = String([u?.firstName, u?.lastName].filter(Boolean).join(" ").trim() || u?.displayName || "").trim();
+        return nm && !/^(участник|владелец|зритель рпл|администратор лиги)$/i.test(nm) && !/^user\s+\d+$/i.test(nm)
+          ? nm
+          : (entry.telegramUsername ? `@${entry.telegramUsername}` : "");
+      })(),
       photoUrl: entry.photoUrl,
       isHuman: entry.isHuman,
       currentTeamId: primaryTeam?.id || null,
@@ -1579,37 +1608,48 @@ export function registerRelationshipsRoutes(app: Express, ctx: RelationshipsCont
   });
 
   app.post("/api/club/director-name", ctx.needClub, (req: any, res: Response) => {
-    const name = ctx.cleanTxt(req.body?.displayName, 60);
-    if (name.length < 2) return ctx.fail(res, "Укажите имя гендиректора (минимум 2 символа)", 400);
+    const db = ctx.getDb();
+    ensureRelationshipsStores(db);
+    const resetToTg = Boolean(req.body?.resetToTelegram);
+    let name = ctx.cleanTxt(req.body?.displayName, 60);
 
-    const prof = ctx.ensureOwnerProfile(`club:${req.tid}`, name);
+    const prof = ctx.ensureOwnerProfile(`club:${req.tid}`, resetToTg ? undefined : name);
     const prevName = prof.displayName;
-    prof.displayName = name;
-    prof.customName = true;
+    if (resetToTg) {
+      prof.customName = false;
+      prof.displayName = "";
+      const resolved = resolveDirectorIdentity(ctx, req.tid);
+      name = resolved.displayName;
+      prof.displayName = name;
+    } else {
+      if (name.length < 2) return ctx.fail(res, "Укажите имя гендиректора (минимум 2 символа)", 400);
+      prof.displayName = name;
+      prof.customName = true;
+    }
     prof.updatedAt = new Date().toISOString();
 
     // Refresh existing director bonds name so UI stays consistent
-    const db = ctx.getDb();
-    ensureRelationshipsStores(db);
     const dir = resolveDirectorIdentity(ctx, req.tid);
     for (const rel of Object.values(db.playerRelationships || {}) as any[]) {
       if (rel?.directorBonds?.[dir.directorKey]) {
-        rel.directorBonds[dir.directorKey].name = name;
+        rel.directorBonds[dir.directorKey].name = dir.displayName;
       }
     }
     for (const fav of normalizeClubFavoriteList(db.clubFavoritePlayers?.[req.tid])) {
       if (fav.directorKey === dir.directorKey) {
-        fav.directorName = name;
+        fav.directorName = dir.displayName;
       }
     }
 
     ctx.save();
     res.json({
       ok: 1,
-      displayName: name,
+      displayName: dir.displayName,
       prevName,
-      director: resolveDirectorIdentity(ctx, req.tid),
-      message: `Имя гендиректора обновлено: ${name}`,
+      director: dir,
+      message: resetToTg
+        ? `Восстановлено имя из Telegram: ${dir.displayName}`
+        : `Имя гендиректора обновлено: ${dir.displayName}`,
     });
   });
 
