@@ -134,7 +134,8 @@ export type ChannelRuleKey =
   | "nationalExtended"
   | "nationalFinal"
   | "liveMatchEvents"
-  | "transfersAndNews";
+  | "transfersAndNews"
+  | "preMatchReminders";
 
 export type ChannelPublishKind =
   | "schedule"
@@ -155,6 +156,7 @@ export interface ChannelRules {
   nationalFinal?: boolean;
   liveMatchEvents?: boolean;
   transfersAndNews?: boolean;
+  preMatchReminders?: boolean;
 }
 
 export interface ChannelConfig {
@@ -359,6 +361,7 @@ const DEFAULT_CHANNEL_SPECS: Record<ChannelId, Omit<ChannelConfig, "chatId">> = 
       standingsAfterTour: false,
       nationalExtended: false,
       nationalFinal: false,
+      preMatchReminders: true,
     },
   },
 };
@@ -2986,6 +2989,7 @@ export function createChannelsController(ctx: ChannelsServerContext) {
           totalUsers: recipients.length,
           clubUsers: recipients.filter((r) => !!r.teamId).length,
           activeUsers: recipients.filter((r) => !r.blockedBot).length,
+          preMatchTgLeadHours: Math.max(1, Math.min(6, Math.round(Number(db?.settings?.preMatchTgLeadHours) || 3))),
         },
         channels,
         nextMidnightPreview,
@@ -3018,6 +3022,12 @@ export function createChannelsController(ctx: ChannelsServerContext) {
       if (typeof req.body?.botUsername === "string" && id === "personal_bot") {
         const bu = req.body.botUsername.trim();
         cur.botUsername = bu ? (bu.startsWith("@") ? bu : `@${bu}`) : "@RPLVIRT_bot";
+      }
+      if (id === "personal_bot" && req.body?.preMatchTgLeadHours !== undefined) {
+        const hrs = Number(req.body.preMatchTgLeadHours);
+        if (Number.isFinite(hrs) && hrs > 0) {
+          db.settings.preMatchTgLeadHours = Math.max(1, Math.min(6, Math.round(hrs)));
+        }
       }
       if (req.body?.rules && typeof req.body.rules === "object") {
         cur.rules ||= { ...specs[id].rules };

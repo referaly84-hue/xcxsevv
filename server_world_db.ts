@@ -539,7 +539,8 @@ function seed() {
       },
       squadSubmissions: {},
       tgDailyScheduleSentDate: "",
-      tgRoundAwardsSent: {}
+      tgRoundAwardsSent: {},
+      preMatchTgLeadHours: 3
     },
     comps: COMPS,
     teams: [],
@@ -570,6 +571,7 @@ function seed() {
     clubSeasonTickets: {},
     communityActivities: [],
     telegramAdminMessages: [],
+    preMatchTgAlerts: {},
     stadiums: []
   };
   for (const [name, city, lat, lon, stadium] of RPL) {

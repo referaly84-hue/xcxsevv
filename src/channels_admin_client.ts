@@ -55,6 +55,7 @@ const RULE_LABELS: Array<{ key: string; title: string; desc: string; forChannels
   { key: "nationalFinal", title: "Итоговый вызов (кого вызвали)", desc: "Финальная заявка сборной сразу при публикации", forChannels: ["matchtv", "national", "national_u21", "personal_bot"] },
   { key: "liveMatchEvents", title: "Лайв-события матчей", desc: "Старт, голы, карточки, перерыв, итог и интервью (только ТВ)", forChannels: ["matchtv"] },
   { key: "transfersAndNews", title: "Трансферы, жеребьёвки и новости", desc: "Жеребьёвки и новости лиг (все трансферы и зарубежные запросы — только в ТВ)", forChannels: ["matchtv", "rpl", "fnl", "cup"] },
+  { key: "preMatchReminders", title: "Срочные ЛС-напоминания до матча (риск ТП)", desc: "За 2–3 ч до старта присылает ЛС владельцу клуба, если не подан состав, не оформлен выезд или есть дорожная накладка", forChannels: ["personal_bot"] },
 ];
 
 const KIND_LABELS: Array<{ id: PreviewKind; label: string; comps?: string[] }> = [
@@ -530,6 +531,14 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
                   ${selCfg.tokenMasked ? `<button type="button" class="btn alt sm" id="chn_cfg_clear_tok" title="Сбросить на общий токен">✕</button>` : ""}
                 </div>
               </div>
+              ${isPersonalBot ? `
+                <div>
+                  <label class="chn-label">За сколько часов до матча напоминать в ЛС</label>
+                  <select id="chn_cfg_prematch_hours">
+                    ${[2, 3].map((h) => `<option value="${h}" ${(Number(botStats.preMatchTgLeadHours) || 3) === h ? "selected" : ""}>За ${h} ч до старта</option>`).join("")}
+                  </select>
+                </div>
+              ` : ""}
             </div>
 
             <div>
@@ -814,8 +823,13 @@ async function renderAdminChannelsTab(ab: HTMLElement, _ov: any, onRefreshAdmin:
         if (k) rules[k] = cb.checked;
       });
       const payload: any = { id: selCfg.id, enabled, rules };
-      if (selCfg.id === "personal_bot") payload.botUsername = chatVal;
-      else payload.chatId = chatVal;
+      if (selCfg.id === "personal_bot") {
+        payload.botUsername = chatVal;
+        const pmSel = ab.querySelector<HTMLSelectElement>("#chn_cfg_prematch_hours");
+        if (pmSel) payload.preMatchTgLeadHours = Number(pmSel.value) || 3;
+      } else {
+        payload.chatId = chatVal;
+      }
       if (tokenVal && !tokenVal.includes("•")) payload.token = tokenVal;
       return payload;
     };

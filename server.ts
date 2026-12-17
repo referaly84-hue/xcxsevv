@@ -153,6 +153,10 @@ import {
   type ChannelsServerContext,
 } from "./server_channels.ts";
 import {
+  scanPreMatchTgAlerts,
+  type PreMatchAlertsContext,
+} from "./server_prematch_alerts.ts";
+import {
   createMatchTvController,
   type MatchTvShowContext,
 } from "./server_matchtv_show.ts";
@@ -1004,6 +1008,57 @@ setInterval(runAutoStartTick, 5e3).unref?.();
 setTimeout(__srvCtx.checkMidnightScheduleTick, 3e3).unref?.();
 
 setInterval(__srvCtx.checkMidnightScheduleTick, 2e4).unref?.();
+
+function getPreMatchAlertsCtx(): PreMatchAlertsContext {
+  return {
+    getDb: () => db,
+    save: __srvCtx.save,
+    S: __srvCtx.S,
+    team: __srvCtx.team,
+    tn: __srvCtx.tn,
+    compName: (id: string) => __srvCtx.compName(id),
+    roundLabel: __srvCtx.roundLabel,
+    sideDisplayName: __srvCtx.sideDisplayName,
+    esc: __srvCtx.esc,
+    realAt: __srvCtx.realAt,
+    isClubOwned: __srvCtx.isClubOwned,
+    isSecondOrReserveTeam,
+    isIntraSquad: __srvCtx.isIntraSquad,
+    intraSquadClubPlayers: __srvCtx.intraSquadClubPlayers,
+    ntTypeOfTid: __srvCtx.ntTypeOfTid,
+    squadOf: __srvCtx.squadOf,
+    hasStaffRole: __srvCtx.hasStaffRole,
+    REQUIRED_STAFF_ROLES: __srvCtx.REQUIRED_STAFF_ROLES,
+    STAFF_ROLES: __srvCtx.STAFF_ROLES,
+    lineupKey: __srvCtx.lineupKey,
+    isTechDefeatEnabledForFixture: __srvCtx.isTechDefeatEnabledForFixture,
+    getSeasonBreakBlockReason: __srvCtx.getSeasonBreakBlockReason,
+    isOwnedByOtherInstance: __srvCtx.isOwnedByOtherInstance,
+    getLogisticsCtx,
+    resolveClubTgChatIds: __srvCtx.resolveClubTgChatIds,
+    enqueueClubTgMessage: __srvCtx.enqueueClubTgMessage,
+    hasBotTokenConfigured: () => Boolean(channelsCtrl?.resolveChannelCredentials?.("personal_bot")?.token || __srvCtx.tgToken()),
+    isPersonalBotAlertsEnabled: () => {
+      const cfg = channelsCtrl?.getChannelSpecs?.()?.personal_bot;
+      if (!cfg) return true;
+      return cfg.enabled !== false && cfg.rules?.preMatchReminders !== false;
+    },
+    FRIENDLY_COMP: __srvCtx.FRIENDLY_COMP,
+    LINEUP_LOCK_BEFORE_MS: __srvCtx.LINEUP_LOCK_BEFORE_MS,
+  };
+}
+
+function checkPreMatchTgAlertsTick() {
+  try {
+    scanPreMatchTgAlerts(getPreMatchAlertsCtx());
+  } catch (e: any) {
+    console.error("prematch tg alerts:", e?.message || e);
+  }
+}
+
+setTimeout(checkPreMatchTgAlertsTick, 6e3).unref?.();
+
+setInterval(checkPreMatchTgAlertsTick, 3e4).unref?.();
 
 var shutdown = async () => {
   __srvCtx.saveNow(true);

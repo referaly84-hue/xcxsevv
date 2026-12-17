@@ -816,7 +816,8 @@ function emptyDb() {
       },
       squadSubmissions: {},
       tgDailyScheduleSentDate: "",
-      tgRoundAwardsSent: {}
+      tgRoundAwardsSent: {},
+      preMatchTgLeadHours: 3
     },
     comps: [],
     teams: [],
@@ -857,6 +858,7 @@ function emptyDb() {
     communityPromises: [],
     communityPendingVisits: [],
     telegramAdminMessages: [],
+    preMatchTgAlerts: {},
     stadiums: [],
     staff: [],
     staffOffers: [],
@@ -947,6 +949,9 @@ function load() {
   if (!Array.isArray(__srvCtx.db.clubFairPlayAdjustments)) __srvCtx.db.clubFairPlayAdjustments = [];
   if (!__srvCtx.db.clubFinesProcessed || typeof __srvCtx.db.clubFinesProcessed !== "object" || Array.isArray(__srvCtx.db.clubFinesProcessed)) {
     __srvCtx.db.clubFinesProcessed = {};
+  }
+  if (!__srvCtx.db.preMatchTgAlerts || typeof __srvCtx.db.preMatchTgAlerts !== "object" || Array.isArray(__srvCtx.db.preMatchTgAlerts)) {
+    __srvCtx.db.preMatchTgAlerts = {};
   }
   __srvCtx.ensureMoraleStores(__srvCtx.db);
   __srvCtx.ensureRelationshipsStores(__srvCtx.db);
