@@ -620,10 +620,28 @@ export interface StadiumActivitiesServerContext {
   getMatchOfTheTourInfo: (f: any) => { isMatchOfTheTour: boolean; reason: string; manual: boolean | null };
   table: (comp: string, date?: string) => any[];
   getCurrentGameDate?: () => string;
+  getCoachForTeam?: (tid: string) => any;
   playersOfTeam?: (tid: string) => any[];
   hasLLM?: () => boolean;
   llmJSON?: (sys: string, user: string, opts?: any) => Promise<any>;
   aiCtxRun?: <T>(fn: () => Promise<T>) => Promise<T>;
+}
+
+function resolveClubCoachName(ctx: StadiumActivitiesServerContext, teamObj: any): string {
+  if (!teamObj || !teamObj.id) return "";
+  if (teamObj.coachVacant) return "";
+  const db = ctx.getDb();
+  const cFromCtx = ctx.getCoachForTeam ? ctx.getCoachForTeam(teamObj.id) : null;
+  if (cFromCtx && cFromCtx.name && !String(cFromCtx.id || "").startsWith("none_") && !/ваканс|не назначен/i.test(String(cFromCtx.name))) {
+    return String(cFromCtx.name).trim();
+  }
+  const fromStaff = Array.isArray(db?.staff)
+    ? db.staff.find((s: any) => s && s.teamId === teamObj.id && s.role === "head" && s.name)
+    : null;
+  if (fromStaff && !/ваканс|не назначен/i.test(String(fromStaff.name))) {
+    return String(fromStaff.name).trim();
+  }
+  return String(teamObj.coach?.name || "").trim();
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -3065,7 +3083,7 @@ async function buildFreeFormVisitScene(
       userPlan: params.description,
       participants: params.participants.map((p) => p.name),
       includeCoach: params.includeCoach,
-      coachName: params.includeCoach ? params.teamObj.coach?.name || "" : "",
+      coachName: params.includeCoach ? resolveClubCoachName(ctx, params.teamObj) : "",
       aidRub: params.aidRub,
       fulfillingPromise: params.fulfillingPromise?.title || "",
       userNewPromise: params.plannedPromiseText || "",
@@ -3432,7 +3450,7 @@ export function getClubCommunityHub(ctx: StadiumActivitiesServerContext, teamId:
     teamName: teamObj.name,
     city: teamObj.city || "",
     teamComp: teamObj.comp,
-    coachName: teamObj.coach?.name || "",
+    coachName: resolveClubCoachName(ctx, teamObj),
     budgetEur: Math.round(Number(teamObj.budget || 0)),
     rubPerEur: RUB_PER_EUR,
     currentGameDate: baseDate,
@@ -3713,7 +3731,7 @@ function validateAndBuildVisitInput(ctx: StadiumActivitiesServerContext, teamId:
     if (p) participants.push({ id: String(p.id), name: String(p.name || "Игрок"), pos: p.pos || "" });
   }
   const includeCoach = !!b.includeCoach;
-  const coachName = String(tObj.coach?.name || "").trim();
+  const coachName = resolveClubCoachName(ctx, tObj);
 
   const plannedPromiseText = String(b.promiseText || "").replace(/\s+/g, " ").trim().slice(0, 140);
   const plannedPromiseDays = clamp(Math.round(Number(b.promiseDays || 14)), 3, 30);

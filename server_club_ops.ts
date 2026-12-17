@@ -2,6 +2,7 @@
 // Club squads, lineups, tactics, staff & friendlies
 // Extracted from server.ts (45 top-level declarations, 33 routes).
 import type { Express } from "express";
+import { checkBankSpendingLimit } from "./server_club_bank.ts";
 
 export function registerClubOpsModule(app: Express, __srvCtx: any) {
   Object.defineProperties(__srvCtx, {
@@ -1404,7 +1405,10 @@ __srvCtx.app.get("/api/club", __srvCtx.needClub, async (req, res) => {
     squadSubmitted: !!(__srvCtx.db.settings.squadSubmissions?.[req.tid]?.season === __srvCtx.S() && Array.isArray(__srvCtx.db.squads[req.tid])),
     registrationWindow,
     freeAgentsCount: (__srvCtx.db.players || []).filter((p) => !p.teamId && !p.abroadClub).length,
-    freeCoachesCount: (__srvCtx.db.staff || []).filter((m) => !m.teamId && m.freeAgent !== false).length,
+    freeCoachesCount: (() => {
+      if (!__srvCtx.db.settings?.noAutoStaff) __srvCtx.ensureFreeAgentStaffPool?.(__srvCtx.db);
+      return (__srvCtx.db.staff || []).filter((m) => !m.teamId && m.freeAgent !== false).length;
+    })(),
     staffSlots: __srvCtx.staffSlots(req.tid),
     staffOffers: __srvCtx.staffOffersFor(req.tid),
     coachRequests: __srvCtx.coachRequestsFor(req.tid),
@@ -1672,6 +1676,8 @@ __srvCtx.app.post("/api/club/squad/add", __srvCtx.needClub, async (req, res) => 
       const buyoutFeeStr = isMandatoryBuyout ? __srvCtx.sanitizeFeePair(req.body.buyoutFee, feeNum > 0 ? feeStr : "€1.0M").feeStr : null;
       const loanCondition = isMandatoryBuyout ? String(req.body.loanCondition || req.body.buyoutCondition || "\u0421\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u0438\u0435 \u043F\u0440\u043E\u043F\u0438\u0441\u043A\u0438 \u0432 \u0420\u041F\u041B").trim() : null;
       const sellOnPct = Math.min(90, Math.max(0, Number(req.body.sellOnPercent) || 0));
+      const trLim = checkBankSpendingLimit(__srvCtx.db, req.tid, "transfers", Math.round(Number(feeNum || 0) * 1e6));
+      if (!trLim.ok) return __srvCtx.fail(res, (trLim as { ok: false; error: string }).error);
       let exchangeP = null;
       if (isExchange && req.body.exchangePid) {
         exchangeP = __srvCtx.player(req.body.exchangePid);
@@ -2987,6 +2993,7 @@ function cancelStaffOffersFor(staffId, reason) {
   }
 }
 __srvCtx.app.get("/api/club/staff/market", __srvCtx.needClub, (req, res) => {
+  if (!__srvCtx.db.settings?.noAutoStaff) __srvCtx.ensureFreeAgentStaffPool?.(__srvCtx.db);
   for (const t of __srvCtx.db.teams || []) {
     if (t && !t.coachVacant) __srvCtx.ensureTeamHeadStaff(t.id);
   }
@@ -3014,11 +3021,18 @@ __srvCtx.app.get("/api/club/staff/market", __srvCtx.needClub, (req, res) => {
       (m.formerClub || "").toLowerCase().includes(q2)
     );
   }
+  const repScore = (m: any): number => {
+    const raw = m?.reputation;
+    if (Number.isFinite(Number(raw)) && Number(raw) > 0) return Number(raw);
+    if (raw === "Высокая") return 80;
+    if (raw === "Стабильная") return 65;
+    return 50;
+  };
   const total = list.length;
   list = list.sort((a, b) => {
     const af = !a.teamId ? 0 : 1;
     const bf = !b.teamId ? 0 : 1;
-    return af - bf || (b.reputation || 0) - (a.reputation || 0) || String(a.name).localeCompare(String(b.name), "ru");
+    return af - bf || repScore(b) - repScore(a) || String(a.name).localeCompare(String(b.name), "ru");
   }).slice(0, 120);
   const isAdmin = req.me?.role === "admin";
   res.json({
@@ -3069,7 +3083,12 @@ __srvCtx.app.post("/api/club/staff/offer", __srvCtx.needClub, (req, res) => {
   }
   const { feeStr, feeAmount } = __srvCtx.sanitizeFeePair(req.body.fee, isFreeAgent ? "\u20AC0" : "\u20AC1.0M");
   if (!(feeAmount >= 0)) return __srvCtx.fail(res, "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u0440\u0430\u0437\u043E\u0431\u0440\u0430\u0442\u044C \u0441\u0443\u043C\u043C\u0443 \u043A\u043E\u043C\u043F\u0435\u043D\u0441\u0430\u0446\u0438\u0438 (\u043F\u0440\u0438\u043C\u0435\u0440: \u20AC1.5M)");
-  if (__srvCtx.offerFeeEuros({ feeAmount }) > (buyer.budget || 0)) return __srvCtx.fail(res, "\u041D\u0435\u0434\u043E\u0441\u0442\u0430\u0442\u043E\u0447\u043D\u043E \u0441\u0440\u0435\u0434\u0441\u0442\u0432 \u0432 \u0431\u044E\u0434\u0436\u0435\u0442\u0435 \u043A\u043B\u0443\u0431\u0430 \u0434\u043B\u044F \u0442\u0430\u043A\u043E\u0439 \u043A\u043E\u043C\u043F\u0435\u043D\u0441\u0430\u0446\u0438\u0438");
+  const staffFeeEur = __srvCtx.offerFeeEuros({ feeAmount });
+  if (staffFeeEur > (buyer.budget || 0)) return __srvCtx.fail(res, "\u041D\u0435\u0434\u043E\u0441\u0442\u0430\u0442\u043E\u0447\u043D\u043E \u0441\u0440\u0435\u0434\u0441\u0442\u0432 \u0432 \u0431\u044E\u0434\u0436\u0435\u0442\u0435 \u043A\u043B\u0443\u0431\u0430 \u0434\u043B\u044F \u0442\u0430\u043A\u043E\u0439 \u043A\u043E\u043C\u043F\u0435\u043D\u0441\u0430\u0446\u0438\u0438");
+  if (staffFeeEur > 0 && req.me?.role !== "admin") {
+    const stLim = checkBankSpendingLimit(__srvCtx.db, req.tid, "transfers", staffFeeEur);
+    if (!stLim.ok) return __srvCtx.fail(res, (stLim as { ok: false; error: string }).error);
+  }
   let targetRole = String(req.body.targetRole || "").trim();
   const sellerCustom = String(m.role).startsWith("c_");
   if (!targetRole) targetRole = sellerCustom ? "copy" : m.role;

@@ -184,7 +184,7 @@ async function pgClub(app: any) {
     <div class="staff-grid" id="club_staff_grid" style="${__cliCtx.CLUB_STAFF_OPEN ? '' : 'display:none'}">
       ${c.team.staff.filter((s: any) => s.role !== 'head').map((s: any) => `
         <div class="staff-card">
-          <div class="staff-avatar">${s.role === 'assistant' ? '📋' : s.role === 'gk' ? '🧤' : s.role === 'fitness' ? '⚡' : s.role === 'attack' ? '🎯' : s.role === 'doctor' ? '🩺' : '👔'}</div>
+          <div class="staff-avatar">${s.role === 'assistant' ? '📋' : s.role === 'gk' ? '🧤' : s.role === 'fitness' ? '⚡' : s.role === 'attack' ? '🎯' : s.role === 'set_pieces' ? '📐' : s.role === 'analyst' ? '📊' : s.role === 'doctor' ? '🩺' : '👔'}</div>
           <div style="flex:1;min-width:0">
             <div class="row" style="gap:6px;margin-bottom:4px">
               <span class="staff-role-badge ${s.role}">${__cliCtx.e(s.roleTitle || s.role)}</span>
@@ -232,28 +232,6 @@ async function pgClub(app: any) {
   </div>
   <div id="cb"></div>`;
 
-  const openDirectorNameModal = () => {
-    const curName = topRelSnap?.director?.displayName || '';
-    __cliCtx.modal(`<h3>👔 Имя генерального директора</h3>
-      <p class="small muted" style="margin:0 0 10px">Под этим именем вы будете отображаться во вкладке «Клуб» и в профилях футболистов как их любимый или знакомый гендиректор.</p>
-      <label>Имя / никнейм</label>
-      <input id="dir_name_inp" maxlength="60" value="${__cliCtx.e(curName)}" placeholder="Например: Алексей Иванов">
-      <div class="row sp" style="gap:8px;margin-top:14px">
-        <button type="button" class="btn" id="dir_name_save">Сохранить</button>
-        <button type="button" class="btn alt" id="dir_name_cancel">Отмена</button>
-      </div>`, (m: any, close: any) => {
-      m.querySelector('#dir_name_cancel').onclick = close;
-      m.querySelector('#dir_name_save').onclick = async () => {
-        const v = String(m.querySelector('#dir_name_inp').value || '').trim();
-        if (v.length < 2) return __cliCtx.toast('Введите имя (минимум 2 символа)', true);
-        const r = await __cliCtx.act(() => __cliCtx.api('/club/director-name', withT({ displayName: v })));
-        if (!r) return;
-        __cliCtx.toast(r.message || 'Имя гендиректора обновлено');
-        close();
-        pgClub(app);
-      };
-    });
-  };
   __cliCtx.$('#tsel') && (__cliCtx.$('#tsel').onchange = (ev: any) => { __cliCtx.CLUB_TID = ev.target.value; __cliCtx.refreshCornerLocksState(); pgClub(app); });
   __cliCtx.$('#btn_edit_club_rep') && (__cliCtx.$('#btn_edit_club_rep').onclick = () => __cliCtx.openClubReputationModal({
     team: c.team,
@@ -409,11 +387,9 @@ async function pgClub(app: any) {
           <div style="flex:1;min-width:250px">
             <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
               <b style="font-size:14.5px;color:#0f172a">🤝 Гендиректор и любимчики клуба (${relFavItems.length}/${relMaxFav})</b>
-              <button type="button" data-director-stats="${__cliCtx.e(relSnap.director?.directorKey || ('club_' + c.id))}" class="tag sm" style="cursor:pointer;background:#eff6ff;color:#1e40af;border-color:#bfdbfe;font-weight:700" title="Открыть статистику и досье гендиректора">
+              <button type="button" data-director-stats="${__cliCtx.e(relSnap.director?.directorKey || ('club_' + c.id))}" class="tag sm" style="cursor:pointer;background:#eff6ff;color:#1e40af;border-color:#bfdbfe;font-weight:700" title="Открыть статистику, досье и редактирование имени гендиректора">
                 👔 ${__cliCtx.e(relSnap.director?.displayName || 'Руководитель клуба')}${relSnap.director?.telegramUsername ? ` (@${__cliCtx.e(String(relSnap.director.telegramUsername).replace(/^@/, ''))})` : ''}
               </button>
-              <button type="button" class="btn alt sm" id="btn_edit_director_name" style="padding:2px 8px;min-height:0;font-size:11.5px" title="Указать ваше имя как генерального директора клуба">✏️ Имя</button>
-              <button type="button" class="btn alt sm" data-director-stats="${__cliCtx.e(relSnap.director?.directorKey || ('club_' + c.id))}" style="padding:2px 8px;min-height:0;font-size:11.5px" title="Открыть статистику генерального директора">📊 Статистика</button>
             </div>
             <div class="small" style="margin-top:6px;color:#334155;line-height:1.45">
               ${relFavItems.length ? `
@@ -928,10 +904,6 @@ async function pgClub(app: any) {
         }
       };
     });
-    const dirNameBtn = cb.querySelector('#btn_edit_director_name');
-    if (dirNameBtn) {
-      dirNameBtn.onclick = openDirectorNameModal;
-    }
     const pickFavBtn = cb.querySelector('#btn_pick_fav_player');
     if (pickFavBtn) {
       pickFavBtn.onclick = () => openFavPickerModal();

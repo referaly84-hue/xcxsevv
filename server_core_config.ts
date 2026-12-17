@@ -13,6 +13,7 @@ export function registerCoreConfigModule(__srvCtx: any) {
     buildMatchFormatPeriods: { enumerable: true, configurable: true, get: () => buildMatchFormatPeriods },
     computeMatchRatings: { enumerable: true, configurable: true, get: () => computeMatchRatings },
     computeMatchRatingsWithAI: { enumerable: true, configurable: true, get: () => computeMatchRatingsWithAI },
+    ensureFreeAgentStaffPool: { enumerable: true, configurable: true, get: () => ensureFreeAgentStaffPool },
     generateClubStaff: { enumerable: true, configurable: true, get: () => generateClubStaff },
     getAllInitialStaff: { enumerable: true, configurable: true, get: () => getAllInitialStaff },
     getFixtureLegionLimit: { enumerable: true, configurable: true, get: () => getFixtureLegionLimit },
@@ -257,6 +258,8 @@ var STAFF_ROLES = {
   assistant: { title: "\u0410\u0441\u0441\u0438\u0441\u0442\u0435\u043D\u0442 \u0442\u0440\u0435\u043D\u0435\u0440\u0430", desc: "\u041F\u043E\u043C\u043E\u0433\u0430\u0435\u0442 \u0433\u043B\u0430\u0432\u043D\u043E\u043C\u0443 \u0442\u0440\u0435\u043D\u0435\u0440\u0443 \u0432 \u0442\u0430\u043A\u0442\u0438\u0447\u0435\u0441\u043A\u043E\u0439 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0435" },
   gk: { title: "\u0422\u0440\u0435\u043D\u0435\u0440 \u0432\u0440\u0430\u0442\u0430\u0440\u0435\u0439", desc: "\u041E\u0442\u0432\u0435\u0447\u0430\u0435\u0442 \u0437\u0430 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0443 \u0433\u043E\u043B\u043A\u0438\u043F\u0435\u0440\u043E\u0432 \u0438 \u0440\u0435\u0430\u043A\u0446\u0438\u044E \u043D\u0430 \u0441\u0442\u0430\u043D\u0434\u0430\u0440\u0442\u0430\u0445" },
   fitness: { title: "\u0422\u0440\u0435\u043D\u0435\u0440 \u043F\u043E \u0444\u0438\u0437\u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0435", desc: "\u0421\u043D\u0438\u0436\u0430\u0435\u0442 \u0443\u0442\u043E\u043C\u043B\u044F\u0435\u043C\u043E\u0441\u0442\u044C \u0438\u0433\u0440\u043E\u043A\u043E\u0432 \u0438 \u0442\u0440\u0430\u0432\u043C\u0430\u0442\u0438\u0437\u043C" },
+  set_pieces: { title: "Тренер по стандартам", desc: "Отработка угловых, штрафных ударов и тактики при стандартных положениях" },
+  attack: { title: "Тренер по атаке", desc: "Индивидуальная работа с нападающими, завершение атак и игра в штрафной" },
   doctor: { title: "\u0413\u043B\u0430\u0432\u043D\u044B\u0439 \u0432\u0440\u0430\u0447", desc: "\u0414\u0438\u0430\u0433\u043D\u043E\u0441\u0442\u0438\u043A\u0430 \u0442\u0440\u0430\u0432\u043C \u0438 \u0443\u0441\u043A\u043E\u0440\u0435\u043D\u0438\u0435 \u0440\u0435\u0430\u0431\u0438\u043B\u0438\u0442\u0430\u0446\u0438\u0438 \u0438\u0433\u0440\u043E\u043A\u043E\u0432" },
   analyst: { title: "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A", desc: "\u0421\u0431\u043E\u0440 \u0434\u0430\u043D\u043D\u044B\u0445 \u043F\u043E \u0441\u043E\u043F\u0435\u0440\u043D\u0438\u043A\u0430\u043C \u0438 xG \u0441\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043A\u0430" },
   scout: { title: "\u0421\u043A\u0430\u0443\u0442\u0438\u043D\u0433", desc: "\u041F\u043E\u0438\u0441\u043A \u0442\u0430\u043B\u0430\u043D\u0442\u043E\u0432 \u043D\u0430 \u0442\u0440\u0430\u043D\u0441\u0444\u0435\u0440\u043D\u043E\u043C \u0440\u044B\u043D\u043A\u0435" }
@@ -346,13 +349,179 @@ function generateClubStaff(team2) {
       roleTitle: STAFF_ROLES[role]?.title || role,
       specialty: STAFF_ROLES[role]?.desc || "",
       salary: isHead ? 8e6 : 25e5,
-      reputation: isHead ? "\u0412\u044B\u0441\u043E\u043A\u0430\u044F" : "\u0421\u0442\u0430\u0431\u0438\u043B\u044C\u043D\u0430\u044F",
-      age: Math.floor(35 + Math.random() * 25),
-      nationality: "\u0420\u043E\u0441\u0441\u0438\u044F",
+      reputation: isHead ? (Number(coach.reputation) || 80) : 65,
+      age: isHead ? (Number(coach.age) || 48) : Math.floor(35 + Math.random() * 25),
+      nationality: isHead ? (coach.nationality || "\u0420\u043E\u0441\u0441\u0438\u044F") : "\u0420\u043E\u0441\u0441\u0438\u044F",
+      ...(isHead ? {
+        style: coach.tactic || "",
+        styleTitle: coach.styleTitle || coach.tactic || "",
+        favoriteFormation: coach.favoriteFormation || coach.formation || "4-3-3",
+        temperament: coach.temperament || "",
+        quote: coach.quote || ""
+      } : {}),
       brief: STAFF_ROLES[role]?.desc || "",
       pending: false
     };
   });
+}
+
+var FREE_AGENT_STAFF_SEED = [
+  {
+    id: "staff_free_cherchesov",
+    name: "Станислав Черчесов",
+    role: "head",
+    age: 62,
+    nationality: "Россия",
+    reputation: 82,
+    salary: 9e6,
+    style: "Жёсткая вертикаль и дисциплина",
+    styleTitle: "Жёсткая вертикаль и дисциплина",
+    favoriteFormation: "4-2-3-1",
+    temperament: "Строгий и авторитетный",
+    formerClub: "Сборная Казахстана",
+    quote: "Дисциплина в обороне и физическая готовность решают исход тяжёлых матчей.",
+  },
+  {
+    id: "staff_free_fedotov",
+    name: "Владимир Федотов",
+    role: "head",
+    age: 59,
+    nationality: "Россия",
+    reputation: 79,
+    salary: 7e6,
+    style: "Интенсивный 3-4-2-1 и фланговое давление",
+    styleTitle: "Интенсивный 3-4-2-1 и фланговое давление",
+    favoriteFormation: "3-4-2-1",
+    temperament: "Требовательный и спокойный",
+    formerClub: "ЦСКА",
+    quote: "Команда должна работать на высокой интенсивности с первой до девяностой минуты.",
+  },
+  {
+    id: "staff_free_karpin_reserve",
+    name: "Игорь Шалимов",
+    role: "head",
+    age: 57,
+    nationality: "Россия",
+    reputation: 72,
+    salary: 45e5,
+    style: "Контроль мяча и выход через короткий пас",
+    styleTitle: "Контроль мяча и выход через короткий пас",
+    favoriteFormation: "4-3-3",
+    temperament: "Эмоциональный и открытый",
+    formerClub: "Урал",
+    quote: "Не бойтесь играть в футбол даже под давлением таблицы.",
+  },
+  {
+    id: "staff_free_tashuev",
+    name: "Сергей Ташуев",
+    role: "head",
+    age: 67,
+    nationality: "Россия",
+    reputation: 71,
+    salary: 4e6,
+    style: "Комбинационный прессинг",
+    styleTitle: "Комбинационный прессинг",
+    favoriteFormation: "4-2-3-1",
+    temperament: "Харизматичный и принципиальный",
+    formerClub: "Факел",
+    quote: "Смелый высокий отбор превращает любую команду в неудобного соперника.",
+  },
+  {
+    id: "staff_free_goncharenko",
+    name: "Виктор Ганчаренко",
+    role: "head",
+    age: 48,
+    nationality: "Беларусь",
+    reputation: 78,
+    salary: 65e5,
+    style: "Гибкая тактическая структура",
+    styleTitle: "Гибкая тактическая структура",
+    favoriteFormation: "3-5-2",
+    temperament: "Вдумчивый и эмоциональный",
+    formerClub: "Пари НН",
+    quote: "Системность и развитие молодых игроков дают стабильный прогресс.",
+  },
+  {
+    id: "staff_free_ignashevich",
+    name: "Сергей Игнашевич",
+    role: "head",
+    age: 46,
+    nationality: "Россия",
+    reputation: 73,
+    salary: 48e5,
+    style: "Компактная тройка защитников и быстрый переход",
+    styleTitle: "Компактная тройка защитников и быстрый переход",
+    favoriteFormation: "3-4-3",
+    temperament: "Хладнокровный и расчётливый",
+    formerClub: "Балтика",
+    quote: "Порядок в штрафной и смелые стандарты вытаскивают даже самые сложные выезды.",
+  },
+  {
+    id: "staff_free_asst_1",
+    name: "Олег Фоменко",
+    role: "assistant",
+    age: 53,
+    nationality: "Россия",
+    reputation: 70,
+    salary: 22e5,
+    formerClub: "Краснодар",
+  },
+  {
+    id: "staff_free_gk_1",
+    name: "Виталий Кафанов",
+    role: "gk",
+    age: 66,
+    nationality: "Россия",
+    reputation: 84,
+    salary: 3e6,
+    formerClub: "Ростов",
+  },
+  {
+    id: "staff_free_fit_1",
+    name: "Паулино Гранеро",
+    role: "fitness",
+    age: 56,
+    nationality: "Испания",
+    reputation: 80,
+    salary: 28e5,
+    formerClub: "ЦСКА",
+  },
+  {
+    id: "staff_free_doc_1",
+    name: "Эдуард Безуглов",
+    role: "doctor",
+    age: 44,
+    nationality: "Россия",
+    reputation: 83,
+    salary: 28e5,
+    formerClub: "ЦСКА",
+  },
+];
+
+function ensureFreeAgentStaffPool(db: any): number {
+  if (!db || db.settings?.noAutoStaff) return 0;
+  if (!Array.isArray(db.staff)) db.staff = [];
+  const freeHeadsCount = db.staff.filter((m: any) => m && (!m.teamId || m.freeAgent) && m.freeAgent !== false && m.role === "head").length;
+  if (freeHeadsCount > 0) return 0;
+  const existingIds = new Set(db.staff.map((m: any) => String(m?.id || "")));
+  const existingNames = new Set(db.staff.map((m: any) => String(m?.name || "").toLowerCase()));
+  let added = 0;
+  for (const tpl of FREE_AGENT_STAFF_SEED) {
+    if (existingIds.has(tpl.id) || existingNames.has(tpl.name.toLowerCase())) continue;
+    const roleMeta = STAFF_ROLES[tpl.role] || { title: tpl.role, desc: "" };
+    db.staff.push({
+      ...tpl,
+      teamId: null,
+      teamName: "",
+      freeAgent: true,
+      roleTitle: roleMeta.title,
+      specialty: roleMeta.desc,
+      brief: roleMeta.desc,
+      pending: false,
+    });
+    added++;
+  }
+  return added;
 }
 
 function getAllInitialStaff(teams) {

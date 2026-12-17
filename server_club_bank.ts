@@ -77,6 +77,34 @@ export function ensureClubBankStore(db: any, teamId: string): ClubBankState {
   return st as ClubBankState;
 }
 
+export function checkBankSpendingLimit(
+  db: any,
+  teamId: string,
+  category: "transfers" | "logistics" | "bonuses",
+  amountEur: number
+): { ok: true } | { ok: false; error: string; limit: number; amount: number } {
+  if (!db || !teamId || !Number.isFinite(amountEur) || amountEur <= 0) return { ok: true };
+  const st = db.clubBank?.[teamId];
+  if (!st || !st.spendingLimits || typeof st.spendingLimits !== "object") return { ok: true };
+  const limit = Math.max(0, Math.round(Number(st.spendingLimits[category] || 0)));
+  if (limit <= 0) return { ok: true };
+  const roundedAmt = Math.round(amountEur);
+  if (roundedAmt > limit) {
+    const labels: Record<"transfers" | "logistics" | "bonuses", string> = {
+      transfers: "на трансфер/компенсацию",
+      logistics: "на выездную логистику",
+      bonuses: "на премиальные за матч",
+    };
+    return {
+      ok: false,
+      limit,
+      amount: roundedAmt,
+      error: `Превышен лимит VLF Банка ${labels[category]}: сумма €${roundedAmt.toLocaleString("ru-RU")} превышает лимит €${limit.toLocaleString("ru-RU")}. Измените лимит во вкладке «VLF Банк» или уменьшите трату.`,
+    };
+  }
+  return { ok: true };
+}
+
 export type TxCategoryKey =
   | "transfers"
   | "sponsors"

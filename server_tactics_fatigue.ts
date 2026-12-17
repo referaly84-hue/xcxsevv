@@ -6,6 +6,7 @@ import { AWAY_LOGISTICS_EVAL_GUIDE, ensureFixtureLogisticsAiImpact, getAwayLogis
 import { getPlayerCampMatchBonus } from "./server_camps_tournaments.ts";
 import { buildMatchBonusImpact } from "./server_match_bonuses.ts";
 import { buildStadiumMatchImpact } from "./server_stadium_activities.ts";
+import { buildTeamMatchPsychologyImpact } from "./server_club_drama.ts";
 import { buildCommentatorPromptBlock, buildDisciplinaryProfile, buildMatchFacts, buildRefereeControversyPlan, pubCommentatorBooth, resolveMatchCommentatorBooth } from "./src/broadcast_engine.ts";
 
 export function registerTacticsFatigueModule(__srvCtx: any) {
@@ -801,7 +802,7 @@ function computePlayerFatigue(tid: string, f: any) {
   return { forPlayer, teamRecent14Count };
 }
 
-function cardLine(p, date, opts?: { slotInfo?: any; fatigueInfo?: any; roleNames?: string[]; compId?: string | null; showLegionTag?: boolean; bonusNotes?: string[] }) {
+function cardLine(p, date, opts?: { slotInfo?: any; fatigueInfo?: any; roleNames?: string[]; compId?: string | null; showLegionTag?: boolean; bonusNotes?: string[]; psyNotes?: string[] }) {
   if (!p) return "\u0418\u0433\u0440\u043E\u043A (\u043D\u0435\u0442 \u0434\u0430\u043D\u043D\u044B\u0445)";
   const a = __srvCtx.age(p, date), ag = __srvCtx.agg().P;
   let seas = "";
@@ -823,8 +824,9 @@ function cardLine(p, date, opts?: { slotInfo?: any; fatigueInfo?: any; roleNames
   const fatTag = opts?.fatigueInfo?.label ? ` Физическая готовность: ${opts.fatigueInfo.label}.` : "";
   const rolesTag = opts?.roleNames?.length ? ` Штатные роли: ${opts.roleNames.join(", ")}.` : "";
   const bonusTag = opts?.bonusNotes?.length ? ` Персональная мотивация (премия): ${opts.bonusNotes.join("; ")}.` : "";
+  const psyTag = opts?.psyNotes?.length ? ` Психологический фон: ${opts.psyNotes.join("; ")}.` : "";
   const legTag = opts?.showLegionTag ? (__srvCtx.isLegionnaire(p) ? " [ЛЕГИОНЕР]" : " [РФ/ЕАЭС — не легионер]") : "";
-  return `${playerPosLabel(p)} ${p.name}${legTag}${slotTag}${a ? `, ${a} лет` : ""}${nat}${foot}${real} — стиль: ${p.style || "сбалансированный"}. Достижения: ${(p.achievements || []).join("; ") || "опыт выступлений"}. Статистика 2 сезонов: ${p.stats2y || "регулярная игровая практика"}. Форма: ${p.form || "стабильная"}.${seas}${fatTag}${rolesTag}${bonusTag} Характер: ${p.character || "хладнокровный, командный игрок"}. Новости: ${p.news || "готовится к матчу в штатном режиме"}.`;
+  return `${playerPosLabel(p)} ${p.name}${legTag}${slotTag}${a ? `, ${a} лет` : ""}${nat}${foot}${real} — стиль: ${p.style || "сбалансированный"}. Достижения: ${(p.achievements || []).join("; ") || "опыт выступлений"}. Статистика 2 сезонов: ${p.stats2y || "регулярная игровая практика"}. Форма: ${p.form || "стабильная"}.${seas}${fatTag}${rolesTag}${bonusTag}${psyTag} Характер: ${p.character || "хладнокровный, командный игрок"}. Новости: ${p.news || "готовится к матчу в штатном режиме"}.`;
 }
 
 async function buildCtx(f) {
@@ -1030,6 +1032,15 @@ async function buildCtx(f) {
     away: buildMatchBonusImpact(__srvCtx.getBonusesCtx(), f, f.away, ctx.lineup.away)
   };
   ctx.stadiumActivity = buildStadiumMatchImpact(__srvCtx.getStadiumActCtx(), f);
+  const psyFn = __srvCtx.buildTeamMatchPsychologyImpact || buildTeamMatchPsychologyImpact;
+  const dramaCtx = __srvCtx.getDramaCtx ? __srvCtx.getDramaCtx() : null;
+  const moraleCtx = __srvCtx.getMoraleCtx ? __srvCtx.getMoraleCtx() : null;
+  ctx.psychology = dramaCtx && !intra
+    ? {
+        home: psyFn(dramaCtx, moraleCtx, f.home, ctx.lineup.home),
+        away: psyFn(dramaCtx, moraleCtx, f.away, ctx.lineup.away)
+      }
+    : { home: null, away: null };
   const miss = (s) => __srvCtx.squadOf(f[s]).filter((p) => !__srvCtx.isAvail(p, f.date, f.comp, f[s])).map((p) => `${p.name} (${__srvCtx.unavailText(p, f.date, f.comp, f[s]) || "\u043D\u0435\u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D"})`);
   ctx.missing = { home: miss("home"), away: miss("away") };
   ctx.teamStats = {
@@ -1157,20 +1168,23 @@ function lineText(ctx, s) {
   const showLegionTag = sideLegLim != null;
   const bonusByPid = ctx.matchBonuses?.[s]?.playerBonusesByPid || {};
   const bonusNotesFor = (pid) => (bonusByPid[pid] || []).map((pb) => `${pb.conditionLabel} (€${Math.round(Number(pb.amount || 0)).toLocaleString("ru-RU")})`);
+  const psyByPid = ctx.psychology?.[s]?.starterAlertsByPid || {};
   const rowStarter = (pid) => cardLine(__srvCtx.player(pid), f, {
     slotInfo: ctx.slotPos?.[pid] ? { slotPos: ctx.slotPos[pid], fit: ctx.slotFit?.[pid] } : undefined,
     fatigueInfo: fatMap[pid],
     roleNames: playerRolesFor(roles, pid),
     compId: compKey,
     showLegionTag,
-    bonusNotes: bonusNotesFor(pid)
+    bonusNotes: bonusNotesFor(pid),
+    psyNotes: psyByPid[pid] || []
   });
   const rowBench = (pid) => cardLine(__srvCtx.player(pid), f, {
     fatigueInfo: fatMap[pid],
     roleNames: playerRolesFor(roles, pid),
     compId: compKey,
     showLegionTag,
-    bonusNotes: bonusNotesFor(pid)
+    bonusNotes: bonusNotesFor(pid),
+    psyNotes: psyByPid[pid] || []
   });
   const ycSummary = compKey
     ? [...L.starters, ...L.bench].map((pid) => __srvCtx.player(pid)).filter((p) => p && (p.ycByComp?.[compKey] || 0) % 4 > 0).map((p) => `${p.name} \u2014 ${(p.ycByComp?.[compKey] || 0) % 4}/4`).join(", ")
@@ -1597,6 +1611,20 @@ ${refInfo()}
 - \u0412\u041B\u0418\u042F\u041D\u0418\u0415 \u0422\u0420\u0415\u041D\u0415\u0420\u041E\u0412 \u0418 \u0428\u0422\u0410\u0411\u0410 \u041D\u0410 \u041C\u0410\u0422\u0427: \u0427\u0435\u043C \u0432\u044B\u0448\u0435 \u0443\u0440\u043E\u0432\u0435\u043D\u044C \u0433\u043B\u0430\u0432\u043D\u043E\u0433\u043E \u0442\u0440\u0435\u043D\u0435\u0440\u0430 \u0438 \u0442\u0440\u0435\u043D\u0435\u0440\u0441\u043A\u043E\u0433\u043E \u0448\u0442\u0430\u0431\u0430 (\u0430\u0441\u0441\u0438\u0441\u0442\u0435\u043D\u0442, \u0444\u0438\u0437\u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043A\u0430, \u0442\u0440\u0435\u043D\u0435\u0440 \u0432\u0440\u0430\u0442\u0430\u0440\u0435\u0439, \u0430\u043D\u0430\u043B\u0438\u0442\u0438\u043A, \u0432\u0440\u0430\u0447\u0438), \u0442\u0435\u043C \u043A\u0430\u0447\u0435\u0441\u0442\u0432\u0435\u043D\u043D\u0435\u0435 \u043F\u043E\u0434\u0433\u043E\u0442\u043E\u0432\u043B\u0435\u043D\u0430 \u043A\u043E\u043C\u0430\u043D\u0434\u0430, \u0442\u0435\u043C \u0432\u044B\u0448\u0435 \u043A\u043E\u043C\u0430\u043D\u0434\u043D\u0430\u044F \u0441\u043A\u043E\u0440\u043E\u0441\u0442\u044C, \u043B\u0443\u0447\u0448\u0435 \u0440\u0435\u0430\u043B\u0438\u0437\u0430\u0446\u0438\u044F \u043C\u043E\u043C\u0435\u043D\u0442\u043E\u0432 \u0438 \u0441\u0442\u0430\u043D\u0434\u0430\u0440\u0442\u043E\u0432, \u0430 \u0442\u0430\u043A\u0436\u0435 \u0432\u044B\u043D\u043E\u0441\u043B\u0438\u0432\u043E\u0441\u0442\u044C \u0432\u043E 2-\u043C \u0442\u0430\u0439\u043C\u0435 (\u043C\u0438\u043D\u0443\u0442\u044B 70\u201390). \u041F\u0440\u0438 \u0441\u043B\u0430\u0431\u043E\u043C \u0438\u043B\u0438 \u043D\u0435\u0434\u043E\u0443\u043A\u043E\u043C\u043F\u043B\u0435\u043A\u0442\u043E\u0432\u0430\u043D\u043D\u043E\u043C \u0448\u0442\u0430\u0431\u0435 \u043A\u043E\u043C\u0430\u043D\u0434\u0430 \u0431\u044B\u0441\u0442\u0440\u0435\u0435 \u0432\u044B\u0434\u044B\u0445\u0430\u0435\u0442\u0441\u044F \u0438 \u0434\u043E\u043F\u0443\u0441\u043A\u0430\u0435\u0442 \u043B\u044F\u043F\u044B \u0432 \u043A\u043E\u043D\u0446\u043E\u0432\u043A\u0430\u0445!
 - ПОВЕДЕНИЕ У БРОВКИ И НА СКАМЕЙКЕ: если главный тренер (особенно вспыльчивый), представитель штаба или игрок на скамейке запасных теряет контроль и ругается с резервным арбитром (${ctx.refereeCrew?.fourth || "резервный судья"}), выходит из технической зоны или срывает рестарт игры, судья изредка может показать им карточку (для тренера/штаба — "person" + "role": "head"|"staff", "players": []; для невышедшего запасного — "players": ["Точное Имя со скамейки"]). Но такие карточки — редкость!
 `;
+  if (ctx.psychology?.home?.promptSummary || ctx.psychology?.away?.promptSummary) {
+    u += `5.1. ПСИХОЛОГИЯ, КОНФЛИКТЫ И АТМОСФЕРА В РАЗДЕВАЛКЕ:
+`;
+    if (ctx.psychology?.home?.promptSummary) {
+      u += `- ${H}: ${ctx.psychology.home.promptSummary}.
+`;
+    }
+    if (ctx.psychology?.away?.promptSummary) {
+      u += `- ${A}: ${ctx.psychology.away.promptSummary}.
+`;
+    }
+    u += `- ВЛИЯНИЕ ПСИХОЛОГИИ НА ИГРУ: в командах с высоким настроем и сплочённостью лучше подстраховка, меньше невынужденных обрезов и выше характер в концовках; там, где тлеют конфликты, скандалы или давление отставки на тренера, при пропущенном голе или спорном свистке быстрее вспыхивает нервозность, споры с арбитром, позиционные сбои и просадка дисциплины.
+`;
+  }
   u += `6. \u0422\u0420\u0415\u041D\u0418\u0420\u041E\u0412\u041E\u0427\u041D\u042B\u0419 \u041F\u0420\u041E\u0426\u0415\u0421\u0421 \u0418 \u041F\u0420\u0415\u0414\u041C\u0410\u0422\u0427\u0415\u0412\u042B\u0419 \u041F\u041B\u0410\u041D:
 - \u041D\u0435\u0434\u0435\u043B\u044C\u043D\u044B\u0439 \u0446\u0438\u043A\u043B ${H}: ${tr("home")}
 - \u041D\u0435\u0434\u0435\u043B\u044C\u043D\u044B\u0439 \u0446\u0438\u043A\u043B ${A}: ${tr("away")}
@@ -1701,7 +1729,7 @@ ${lineText(ctx, "away")}
     if (lp) {
       u += `
 9. БАЛАНС СИЛ, ТАКТИЧЕСКИЙ РИСУНОК И ОБЯЗАТЕЛЬНЫЙ ИТОГОВЫЙ СЦЕНАРИЙ МАТЧА (РЕЖИМ СВОДКИ):
-- Фактор поля и ожидаемая динамика: ${lp.favoriteNote}.${lp.tacticalHint ? `\n- Тактический контраст из установок и схем: ${lp.tacticalHint}.` : ""}
+- Фактор поля и ожидаемая динамика: ${lp.favoriteNote}.${lp.tacticalHint ? `\n- Тактический контраст из установок и схем: ${lp.tacticalHint}.` : ""}${lp.psychologyHint ? `\n- Психология и атмосфера раздевалок: ${lp.psychologyHint}.` : ""}
 - ОБЯЗАТЕЛЬНЫЙ ЦЕЛЕВОЙ СЧЁТ МАТЧА: ${H} ${lp.targetH}:${lp.targetA} ${A} (${lp.scenarioHint}).
 - СТРОГОЕ ПРАВИЛО ПО ГОЛАМ: в массиве events должно быть РОВНО ${lp.targetH} событий type="goal" или "own_goal" с team="home" (в пользу «${H}») и РОВНО ${lp.targetA} событий type="goal" или "own_goal" с team="away" (в пользу «${A}»).${lp.targetH === 0 && lp.targetA === 0 ? " В этом матче голов нет (0:0): не создавай событий goal/own_goal, покажи карточки, замены, травмы/офсайды и событие fulltime." : ""} НЕ меняй целевой счёт и НЕ своди игру к шаблонному 1:1!
 - Ориентиры статистики для поля stats: владение ${lp.possH}% / ${100 - lp.possH}%, удары (всего / в створ): ${H} ~${lp.shH}/${lp.sotH} (xG ~${lp.xgH}), ${A} ~${lp.shA}/${lp.sotA} (xG ~${lp.xgA}).

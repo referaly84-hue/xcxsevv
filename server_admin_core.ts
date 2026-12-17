@@ -9999,6 +9999,7 @@ function getStadiumActCtx(): StadiumActivitiesServerContext {
     getMatchOfTheTourInfo: __srvCtx.getMatchOfTheTourInfo,
     table: __srvCtx.table,
     getCurrentGameDate: __srvCtx.getCurrentGameDate,
+    getCoachForTeam: __srvCtx.getCoachForTeam,
     playersOfTeam: (tid: string) => (__srvCtx.db.players || []).filter((p: any) => p.teamId === tid),
     hasLLM: () => __srvCtx.provList().length > 0,
     llmJSON: (sys: string, user: string, opts?: any) => __srvCtx.llmJSON(sys, user, opts),

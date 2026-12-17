@@ -1940,12 +1940,14 @@ function computeLightMatchProfile(ctx: any) {
     const logPowerMod = logImpact?.isAwayTravel ? Number(logImpact.powerMod || 0) : 0;
     const bonusImpact = ctx?.matchBonuses?.[s];
     const bonusPowerMod = bonusImpact?.hasBonus ? Number(bonusImpact.powerMod || 0) : 0;
+    const psyImpact = ctx?.psychology?.[s];
+    const psyPowerMod = psyImpact ? Number(psyImpact.powerMod || 0) : 0;
     const tacMod = inferTacticalProfileModifiers(ctx?.lineup?.[s]);
-    const effPow = basePow - Math.min(6, fitPen * 0.65) - Math.min(5, fatPen * 0.6) + formBonus + coachBonus + logPowerMod + bonusPowerMod;
+    const effPow = basePow - Math.min(6, fitPen * 0.65) - Math.min(5, fatPen * 0.6) + formBonus + coachBonus + logPowerMod + bonusPowerMod + psyPowerMod;
     return {
       pow: +effPow.toFixed(1),
-      att: +(attPow + (bonusImpact?.attackMod || 0) * 8 + tacMod.attackMod * 6).toFixed(1),
-      def: +(defPow + (bonusImpact?.defenseMod || 0) * 8 + tacMod.defenseMod * 6).toFixed(1),
+      att: +(attPow + (bonusImpact?.attackMod || 0) * 8 + (psyImpact?.attMod || 0) * 8 + tacMod.attackMod * 6).toFixed(1),
+      def: +(defPow + (bonusImpact?.defenseMod || 0) * 8 + (psyImpact?.defMod || 0) * 8 + tacMod.defenseMod * 6).toFixed(1),
       fitPen,
       fatPen,
       tacMod
@@ -2025,6 +2027,10 @@ function computeLightMatchProfile(ctx: any) {
   if (mH.tacMod.summary) tacBits.push(`«${hName}»: ${mH.tacMod.summary}`);
   if (mA.tacMod.summary) tacBits.push(`«${aName}»: ${mA.tacMod.summary}`);
 
+  const psyBits: string[] = [];
+  if (ctx?.psychology?.home?.promptSummary) psyBits.push(`«${hName}»: ${ctx.psychology.home.promptSummary}`);
+  if (ctx?.psychology?.away?.promptSummary) psyBits.push(`«${aName}»: ${ctx.psychology.away.promptSummary}`);
+
   return {
     powH: mH.pow,
     attH: mH.att,
@@ -2043,7 +2049,8 @@ function computeLightMatchProfile(ctx: any) {
     xgA,
     scenarioHint,
     favoriteNote,
-    tacticalHint: tacBits.join("; ")
+    tacticalHint: tacBits.join("; "),
+    psychologyHint: psyBits.join(" | ")
   };
 }
 

@@ -684,26 +684,39 @@ export function buildDisciplinaryProfile(ctx: any, isDerby: boolean, isRivalry: 
   const heatedSpeech = /разорв|кость в кость|давить|жестко|жёстко|бить|ломать|агрессив/i.test(`${spH} ${spA}`);
   const hotTemp = /вспыльч|взрывн|эмоцион|буйн/i.test(`${tempH} ${tempA}`);
 
-  if (isDerby || isFinal || (strictRef && (isRivalry || heatedSpeech))) {
+  const psyTension = Math.max(
+    Number(ctx?.psychology?.home?.tensionLevel || 0),
+    Number(ctx?.psychology?.away?.tensionLevel || 0)
+  );
+  const scandalSum =
+    Number(ctx?.psychology?.home?.activeScandalsCount || 0) +
+    Number(ctx?.psychology?.away?.activeScandalsCount || 0);
+  const tenseLockerRoom = psyTension >= 60 || scandalSum > 0;
+  const severeLockerTension = psyTension >= 75 || scandalSum >= 2;
+  const lockerTensionNote = tenseLockerRoom
+    ? " Нервозная обстановка в раздевалке одной из команд повышает риск споров с судьями и эмоций у бровки."
+    : "";
+
+  if (isDerby || isFinal || (strictRef && (isRivalry || heatedSpeech || severeLockerTension)) || (severeLockerTension && isRivalry)) {
     return {
       tier: "intense",
       foulsTarget: "22–31 фол на обе команды (из них 16–24 — обычные мелкие/тактические фолы БЕЗ карточки)",
       yellowTarget: "4–6 жёлтых карточек суммарно на обе команды (при сильной вязкости может быть 3)",
       redRule:
         "Прямые КК и вторые ЖК всё равно РЕДКИ (~20–25% даже в дерби, то есть в 3 из 4 дерби удалений НЕТ). Максимум 1 удаление за матч и ТОЛЬКО если игрок или представитель техзоны уже висел на ЖК, либо допустил действительно опасный фол / ФПН / грубый скандал с арбитрами.",
-      refMood: strictRef
+      refMood: (strictRef
         ? `${head?.name || "Арбитр"} держит высокий градус строгости, но сначала предупреждает устно (verbal_warning) перед жёлтой.`
-        : "Дерби/финал повышенной принципиальности — много мелких стыков и споров, но судья старается не ломать игру ранним удалением.",
+        : "Дерби/финал повышенной принципиальности — много мелких стыков и споров, но судья старается не ломать игру ранним удалением.") + lockerTensionNote,
       allowStraightRedRate: 0.011,
       yellowOnFoulProb: 0.19,
       lightFoulRatioNote: "минимум 75% фолов — обычные мелкие нарушения без карточки",
-      staffBenchCardProb: hotTemp ? 0.08 : 0.055,
+      staffBenchCardProb: +(Math.min(0.14, (hotTemp ? 0.08 : 0.055) + (tenseLockerRoom ? 0.025 : 0))).toFixed(3),
       staffBenchRule:
         "В таком напряжённом матче главный тренер, член штаба или игрок на скамейке запасных может получить устное замечание (verbal_warning), ЖК или даже редкую КК (2-я ЖК или грубый скандал/выход на поле) за споры с резервным арбитром, выход из технической зоны или неспортивное поведение у бровки — но это всё равно случается РЕДКО."
     };
   }
 
-  if (softRef && !isRivalry && !heatedSpeech && !hotTemp) {
+  if (softRef && !isRivalry && !heatedSpeech && !hotTemp && !tenseLockerRoom) {
     return {
       tier: "calm",
       foulsTarget: "16–24 фола на обе команды (из них 13–20 — лёгкие позиционные фолы БЕЗ карточки)",
@@ -726,11 +739,11 @@ export function buildDisciplinaryProfile(ctx: any, isDerby: boolean, isRivalry: 
     yellowTarget: "2–5 жёлтых карточек суммарно на обе команды",
     redRule:
       "КРАСНЫЕ КАРТОЧКИ — РЕДКОСТЬ: в ~82–85% таких матчей игра заканчивается БЕЗ УДАЛЕНИЙ (0 КК). Вторая жёлтая или прямая красная возможна лишь в редких случаях по логике конкретной грубой ошибки или ФПН — НЕ суй красную в каждый матч!",
-    refMood: `${head?.name || "Арбитр"} ведёт матч в сбалансированной манере: мелкие толчки, задержки за майку и фолы в атаке фиксирует обычным свистком без карточки, ЖК показывает за срыв перспективной атаки или грубость.`,
+    refMood: `${head?.name || "Арбитр"} ведёт матч в сбалансированной манере: мелкие толчки, задержки за майку и фолы в атаке фиксирует обычным свистком без карточки, ЖК показывает за срыв перспективной атаки или грубость.${lockerTensionNote}`,
     allowStraightRedRate: 0.007,
-    yellowOnFoulProb: 0.15,
+    yellowOnFoulProb: +(tenseLockerRoom ? 0.17 : 0.15).toFixed(2),
     lightFoulRatioNote: "75–85% фолов — лёгкие/рабочие фолы без карточки",
-    staffBenchCardProb: hotTemp ? 0.045 : 0.03,
+    staffBenchCardProb: +(Math.min(0.11, (hotTemp ? 0.045 : 0.03) + (tenseLockerRoom ? 0.025 : 0))).toFixed(3),
     staffBenchRule:
       "Главный тренер, член тренерского штаба или невышедший игрок на скамейке запасных может получить ЖК (а в исключительном случае — 2-ю ЖК или КК) за бурные эмоции, выход из технической зоны, ругань с резервным арбитром или откидку мяча, но это бывает РЕДКО (далеко не в каждом матче)."
   };

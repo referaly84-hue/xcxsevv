@@ -1,6 +1,7 @@
 import type { Express, Response } from "express";
 import { resolveActor, verifyAndConsumeAdProof } from "./server_ads_predictions.ts";
 import { findDepartingCamp, isTournamentTravelCovered, resolveWorldLocation } from "./server_camps_tournaments.ts";
+import { checkBankSpendingLimit } from "./server_club_bank.ts";
 
 export interface AwayLogisticsServerContext {
   getDb: () => any;
@@ -2013,6 +2014,12 @@ export function registerAwayLogisticsRoutes(app: Express, ctx: AwayLogisticsServ
         `Недостаточно средств на выезд! Требуется доплата €${deltaCost.toLocaleString("ru-RU")}, а на балансе клуба €${Math.round(curBudget).toLocaleString("ru-RU")}. Выберите другой вариант транспорта или размещения.`,
         400
       );
+    }
+    if (deltaCost > 0 && req.me?.role !== "admin") {
+      const lim = checkBankSpendingLimit(db, tid, "logistics", baseMeta.totalCost);
+      if (!lim.ok) {
+        return ctx.fail(res, (lim as { ok: false; error: string }).error, 400);
+      }
     }
 
     if (!prevRec) {

@@ -1627,7 +1627,7 @@ export function settleClubBoardGoals(
     id: ctx.uid(),
     teamId: t.id,
     title: deltaEur >= 0 ? `💼 Итоги Совета: ${formatEur(deltaEur)}` : `⚠️ Совет урезал бюджет: ${formatEur(deltaEur)}`,
-    text: `${verdictLabel}. Осн.: ${completedCount}/${totalGoals}, доп.: ${bonusCompletedCount}/${bonusTotalGoals}.`,
+    message: `${verdictLabel}. Осн.: ${completedCount}/${totalGoals}, доп.: ${bonusCompletedCount}/${bonusTotalGoals}.`,
     date: nowIso,
     read: false,
     type: "board_goals",

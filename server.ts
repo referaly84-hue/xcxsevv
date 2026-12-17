@@ -129,6 +129,7 @@ import {
   type RelationshipsContext,
 } from "./server_relationships.ts";
 import {
+  buildTeamMatchPsychologyImpact,
   ensureDramaStores,
   evaluateClubDramaAfterMatch,
   getClubDramaSnapshot,
@@ -328,6 +329,7 @@ Object.defineProperties(serverCtx, {
   getRelationshipsCtx: { enumerable: true, configurable: true, get: () => getRelationshipsCtx },
   getDramaCtx: { enumerable: true, configurable: true, get: () => getDramaCtx },
   getClubDramaSnapshot: { enumerable: true, configurable: true, get: () => getClubDramaSnapshot },
+  buildTeamMatchPsychologyImpact: { enumerable: true, configurable: true, get: () => buildTeamMatchPsychologyImpact },
   getPlayerDramaFlags: { enumerable: true, configurable: true, get: () => getPlayerDramaFlags },
   evaluateClubDramaAfterMatch: { enumerable: true, configurable: true, get: () => evaluateClubDramaAfterMatch },
   recordKeyPlayerSaleDramaImpact: { enumerable: true, configurable: true, get: () => recordKeyPlayerSaleDramaImpact },

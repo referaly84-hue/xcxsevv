@@ -1,4 +1,5 @@
 import type { Express, Response } from "express";
+import { checkBankSpendingLimit } from "./server_club_bank.ts";
 
 export type TeamBonusCondition =
   | "win"
@@ -732,6 +733,12 @@ export function saveMatchBonusRecord(
       ok: false,
       error: `Недостаточно средств в бюджете клуба: доступно ${fmtEuro(availableBudget)}${otherNote}, а сумма обещанных премиальных — ${fmtEuro(maxPotentialPayout)}.`,
     };
+  }
+  if (!opts?.byAdmin) {
+    const lim = checkBankSpendingLimit(db, teamId, "bonuses", maxPotentialPayout);
+    if (!lim.ok) {
+      return { ok: false, error: (lim as { ok: false; error: string }).error };
+    }
   }
 
   const record: MatchBonusRecord = {

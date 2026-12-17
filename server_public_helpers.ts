@@ -85,19 +85,29 @@ function getCoachForTeam(tid) {
   if (__srvCtx.db.staff && Array.isArray(__srvCtx.db.staff)) {
     const foundHead = __srvCtx.db.staff.find((s) => s.teamId === tid && s.role === "head");
     if (foundHead) {
+      const defCoach = __srvCtx.getTeamCoach(t.name, t.comp);
+      const matchesDefault = defCoach && String(defCoach.name || "").trim().toLowerCase() === String(foundHead.name || "").trim().toLowerCase();
+      const rawRep = foundHead.reputation;
+      const numericRep = Number.isFinite(Number(rawRep)) && Number(rawRep) > 0
+        ? Number(rawRep)
+        : rawRep === "Высокая"
+          ? 80
+          : rawRep === "Стабильная"
+            ? 65
+            : (matchesDefault ? (Number(defCoach.reputation) || 75) : 65);
       return {
         id: foundHead.id,
         name: foundHead.name,
         clubName: t.name,
-        nationality: foundHead.nationality || "",
-        age: foundHead.age || 0,
-        style: foundHead.style || "possession",
-        styleTitle: foundHead.styleTitle || "",
+        nationality: foundHead.nationality || (matchesDefault ? defCoach.nationality : "") || "",
+        age: Number(foundHead.age) || (matchesDefault ? Number(defCoach.age) || 0 : 0),
+        style: foundHead.style || (matchesDefault ? defCoach.tactic : "") || "possession",
+        styleTitle: foundHead.styleTitle || (matchesDefault ? defCoach.styleTitle : "") || "",
         styleDesc: foundHead.bio || "",
-        favoriteFormation: foundHead.favoriteFormation || "",
-        reputation: Number(foundHead.reputation) || 0,
-        temperament: foundHead.temperament || "",
-        quote: foundHead.quote || "",
+        favoriteFormation: foundHead.favoriteFormation || (matchesDefault ? defCoach.favoriteFormation : "") || "",
+        reputation: numericRep,
+        temperament: foundHead.temperament || (matchesDefault ? defCoach.temperament : "") || "",
+        quote: foundHead.quote || (matchesDefault ? defCoach.quote : "") || "",
         verified: !!foundHead.verified
       };
     }

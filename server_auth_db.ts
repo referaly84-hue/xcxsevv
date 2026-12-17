@@ -1237,6 +1237,9 @@ function load() {
       }
     }
   }
+  if (!__srvCtx.db.settings.noAutoStaff) {
+    __srvCtx.ensureFreeAgentStaffPool?.(__srvCtx.db);
+  }
   if (Array.isArray(__srvCtx.db.fixtures)) {
     __srvCtx.db.fixtures = __srvCtx.db.fixtures.filter((f) => !(f && f.comp === "cup" && !f.cupPath && !f.cupStage && f.round == null && /^\u0413\u0440\u0443\u043F\u043F\u0430\s+[A-D]$/i.test(String(f.stage || "")) && f.status !== "done"));
   }

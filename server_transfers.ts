@@ -2,6 +2,7 @@
 // Transfers, foreign offers, free agents, watchlists & Transfermarkt parser
 // Extracted from server.ts (31 top-level declarations, 32 routes).
 import type { Express } from "express";
+import { checkBankSpendingLimit } from "./server_club_bank.ts";
 
 export function registerTransfersModule(app: Express, __srvCtx: any) {
   Object.defineProperties(__srvCtx, {
@@ -4979,6 +4980,15 @@ __srvCtx.app.post("/api/club/transfer-request", __srvCtx.needClub, async (req, r
   }
   if (!itemsToProcess.length) {
     return __srvCtx.fail(res, "Укажите ФИО игрока, позицию, возраст, страну, клуб и цену (или введите список игроков)");
+  }
+  if (req.me?.role !== "admin") {
+    for (const item of itemsToProcess) {
+      const defFee = item.type === "loan" ? "€0" : "€1.0M";
+      const parsedCheck = __srvCtx.sanitizeFeePair(item.fee, defFee);
+      const eurAmt = Math.round((Number(parsedCheck.feeAmount || 0)) * 1e6);
+      const lim = checkBankSpendingLimit(__srvCtx.db, targetClubId, "transfers", eurAmt);
+      if (!lim.ok) return __srvCtx.fail(res, (lim as { ok: false; error: string }).error);
+    }
   }
   const trActor = __srvCtx.resolveActor(req);
   const isMgramTr = __srvCtx.isVerifiedMgramProof(req.body?.adProof, "transfer_request", trActor.actorKey, req.me?.role);

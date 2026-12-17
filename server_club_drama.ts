@@ -9,7 +9,11 @@ import {
   resolveDirectorIdentity,
   type RelationshipsContext,
 } from "./server_relationships.ts";
-import { ensureMoraleStores } from "./server_player_morale.ts";
+import {
+  buildClubMoraleMap,
+  ensureMoraleStores,
+  type PlayerMoraleContext,
+} from "./server_player_morale.ts";
 
 export interface ClubDramaContext {
   getDb: () => any;
@@ -263,8 +267,24 @@ function resolveClubHeadCoach(ctx: ClubDramaContext, teamId: string): any | null
   const fromStaff = Array.isArray(db?.staff)
     ? db.staff.find((s: any) => s && s.teamId === teamId && s.role === "head")
     : null;
-  if (fromStaff && !isPlaceholderCoach(fromStaff)) return fromStaff;
   const fromCtx = ctx.getCoachForTeam(teamId);
+  if (fromStaff && !isPlaceholderCoach(fromStaff)) {
+    const needsMeta =
+      !fromStaff.temperament ||
+      !fromStaff.styleTitle ||
+      !(Number(fromStaff.reputation) > 0);
+    if (needsMeta && fromCtx && !isPlaceholderCoach(fromCtx) && normPersonName(fromCtx.name) === normPersonName(fromStaff.name)) {
+      return {
+        ...fromCtx,
+        ...fromStaff,
+        reputation: Number(fromStaff.reputation) > 0 ? Number(fromStaff.reputation) : (Number(fromCtx.reputation) || 70),
+        temperament: fromStaff.temperament || fromCtx.temperament || "",
+        styleTitle: fromStaff.styleTitle || fromCtx.styleTitle || "",
+        favoriteFormation: fromStaff.favoriteFormation || fromCtx.favoriteFormation || "",
+      };
+    }
+    return fromStaff;
+  }
   if (fromCtx && !isPlaceholderCoach(fromCtx)) return fromCtx;
   return null;
 }
@@ -1752,6 +1772,160 @@ export function getPlayerDramaFlags(ctx: ClubDramaContext, playerId: string) {
       summary: c.summary,
       reasonTags: c.reasonTags,
     }));
+}
+
+export interface TeamMatchPsychologyImpact {
+  teamId: string;
+  atmosphereScore: number;
+  avgStarterMood: number;
+  activeConflictsCount: number;
+  activeScandalsCount: number;
+  coachPressureStatus: CoachPressureStatus | "vacant";
+  powerMod: number;
+  attMod: number;
+  defMod: number;
+  tensionLevel: number;
+  hasNotableImpact: boolean;
+  starterAlertsByPid: Record<string, string[]>;
+  promptSummary: string;
+}
+
+export function buildTeamMatchPsychologyImpact(
+  ctx: ClubDramaContext,
+  moraleCtx: PlayerMoraleContext | null,
+  teamId: string,
+  lineup?: { starters?: string[]; bench?: string[] }
+): TeamMatchPsychologyImpact {
+  const t = teamId ? ctx.team(teamId) : null;
+  if (!teamId || !t || t.national || t.nationalForeign) {
+    return {
+      teamId: String(teamId || ""),
+      atmosphereScore: 80,
+      avgStarterMood: 65,
+      activeConflictsCount: 0,
+      activeScandalsCount: 0,
+      coachPressureStatus: "calm",
+      powerMod: 0,
+      attMod: 0,
+      defMod: 0,
+      tensionLevel: 12,
+      hasNotableImpact: false,
+      starterAlertsByPid: {},
+      promptSummary: "",
+    };
+  }
+
+  const snap = getClubDramaSnapshot(ctx, teamId);
+  const moraleMap = moraleCtx ? buildClubMoraleMap(moraleCtx, teamId) : {};
+  const starters = Array.isArray(lineup?.starters) ? lineup!.starters : [];
+  const bench = Array.isArray(lineup?.bench) ? lineup!.bench : [];
+
+  const starterMoodScores: number[] = [];
+  const starterAlertsByPid: Record<string, string[]> = {};
+  const starterSet = new Set(starters);
+  let conflictedStarters = 0;
+
+  for (const pid of [...starters, ...bench]) {
+    const m = moraleMap[pid];
+    const alerts: string[] = [];
+    if (m) {
+      if (starterSet.has(pid)) starterMoodScores.push(Number(m.score ?? 62));
+      if (m.code === "coach_conflict") alerts.push("конфликт с тренером");
+      else if (m.code === "wants_leave" || m.wantsToLeave) alerts.push("мысли об уходе / низкий настрой");
+      else if (m.code === "bad_mood") alerts.push("плохое настроение");
+      else if (m.code === "ecstatic" || Number(m.score ?? 0) >= 82) alerts.push("на эмоциональном подъёме");
+    }
+    const pConflicts = snap.activeConflicts.filter((cf) => cf.playerId === pid);
+    if (pConflicts.length) {
+      if (starterSet.has(pid)) conflictedStarters++;
+      for (const cf of pConflicts) {
+        alerts.push(cf.axis === "player_director" ? "напряжение с руководством" : "открытый конфликт с тренером");
+      }
+    }
+    if (alerts.length) {
+      starterAlertsByPid[pid] = Array.from(new Set(alerts));
+    }
+  }
+
+  const avgStarterMood = starterMoodScores.length
+    ? Math.round(starterMoodScores.reduce((s, n) => s + n, 0) / starterMoodScores.length)
+    : 64;
+
+  const atmosphereDelta = (snap.atmosphereScore - 72) * 0.012;
+  const moraleDelta = (avgStarterMood - 62) * 0.011;
+  const scandalPenalty = Math.min(
+    0.45,
+    snap.activeScandals.reduce(
+      (sum, sc) => sum + (sc.severity === "explosive" ? 0.24 : sc.severity === "major" ? 0.17 : 0.11),
+      0
+    )
+  );
+  const hasCoachDirConflict = snap.activeConflicts.some((cf) => cf.axis === "coach_director");
+  const conflictPenalty = Math.min(0.28, conflictedStarters * 0.09 + (hasCoachDirConflict ? 0.1 : 0));
+  const coachStatus: CoachPressureStatus | "vacant" = snap.coachVacant
+    ? "vacant"
+    : (snap.coachPressure?.status || "calm");
+  const brinkPenalty = coachStatus === "brink" ? 0.22 : coachStatus === "shaken" ? 0.08 : coachStatus === "vacant" ? 0.15 : 0;
+
+  const powerMod = +clamp(
+    atmosphereDelta + moraleDelta - scandalPenalty - conflictPenalty - brinkPenalty,
+    -0.85,
+    0.38
+  ).toFixed(2);
+  const tensionLevel = clamp(
+    Math.round(
+      (100 - snap.atmosphereScore) * 0.85 +
+      snap.activeScandals.length * 14 +
+      (coachStatus === "brink" ? 20 : coachStatus === "shaken" ? 8 : coachStatus === "vacant" ? 12 : 0) +
+      (avgStarterMood < 52 ? (52 - avgStarterMood) * 0.8 : 0)
+    ),
+    0,
+    100
+  );
+  const attMod = +clamp(powerMod * 0.045, -0.045, 0.025).toFixed(3);
+  const defExtra = snap.activeScandals.length > 0 || tensionLevel >= 65 ? -0.012 : 0;
+  const defMod = +clamp(powerMod * 0.045 + defExtra, -0.055, 0.025).toFixed(3);
+
+  const hasNotableImpact =
+    Math.abs(powerMod) >= 0.12 ||
+    snap.activeConflicts.length > 0 ||
+    snap.activeScandals.length > 0 ||
+    coachStatus === "brink" ||
+    coachStatus === "vacant" ||
+    avgStarterMood >= 74 ||
+    avgStarterMood <= 52;
+
+  const summaryBits: string[] = [];
+  if (hasNotableImpact || tensionLevel >= 38) {
+    summaryBits.push(`индекс атмосферы ${snap.atmosphereScore}/100, ср. настрой основы ${avgStarterMood}/100`);
+    if (coachStatus === "vacant") summaryBits.push("главный тренер отсутствует (командой руководит штаб/и.о.)");
+    else if (coachStatus === "brink") summaryBits.push("главный тренер на грани отставки — нервозность у бровки");
+    else if (coachStatus === "shaken") summaryBits.push("тренерский штаб под давлением результатов");
+    if (snap.activeScandals.length) {
+      summaryBits.push(`активные скандалы: ${snap.activeScandals.map((s) => s.title).slice(0, 2).join("; ")}`);
+    }
+    if (snap.activeConflicts.length) {
+      summaryBits.push(`конфликты: ${snap.activeConflicts.map((c) => c.title).slice(0, 2).join("; ")}`);
+    }
+    if (powerMod >= 0.18) summaryBits.push("единый сплочённый коллектив, высокая самоотдача и кураж");
+    else if (powerMod <= -0.22) summaryBits.push("разлад в раздевалке бьёт по концентрации и подстраховке в ключевых эпизодах");
+  }
+
+  return {
+    teamId,
+    atmosphereScore: snap.atmosphereScore,
+    avgStarterMood,
+    activeConflictsCount: snap.activeConflicts.length,
+    activeScandalsCount: snap.activeScandals.length,
+    coachPressureStatus: coachStatus,
+    powerMod,
+    attMod,
+    defMod,
+    tensionLevel,
+    hasNotableImpact,
+    starterAlertsByPid,
+    promptSummary: summaryBits.join("; "),
+  };
 }
 
 export function handleCoachResignationResponse(
